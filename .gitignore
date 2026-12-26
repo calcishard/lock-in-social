@@ -1,0 +1,10 @@
+node_modules/
+dist/
+.sites-runtime/
+.openai/
+.wrangler/
+.env*
+*.sqlite*
+data/
+*.log
+.DS_Store
