@@ -63,3 +63,47 @@
   font-size: 0.88rem;
   margin: 0 0 10px;
 }
+
+.taskRow {
+  gap: 8px;
+}
+.taskRow .rowmain {
+  gap: 12px;
+}
+.taskRow .taskDetails {
+  min-width: 0;
+}
+.taskRowActions {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: 5px;
+}
+.taskSourceLink {
+  border: 1px solid var(--line);
+  color: var(--accent);
+}
+.taskRowActions .soft {
+  padding-inline: 12px;
+}
+@media (max-width: 560px) {
+  .taskRow .rowmain {
+    gap: 8px;
+  }
+  .taskRow .rowmain .course-icon {
+    display: grid;
+    width: 32px;
+    height: 32px;
+    flex: none;
+  }
+  .taskRowActions {
+    gap: 3px;
+    flex-wrap: wrap;
+    justify-content: flex-end;
+    max-width: 38%;
+  }
+  .taskRowActions .soft {
+    padding-inline: 8px;
+    font-size: 0.79rem;
+  }
+}
