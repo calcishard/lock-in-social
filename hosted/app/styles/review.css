@@ -1,0 +1,65 @@
+.taskScope {
+  display: flex;
+  gap: 6px;
+  margin-bottom: 12px;
+}
+.taskScope button {
+  border: none;
+  background: transparent;
+  color: var(--sub);
+  padding: 7px 10px;
+  border-radius: 10px;
+  font: inherit;
+  font-size: 0.86rem;
+  cursor: pointer;
+}
+.taskScope button[aria-pressed="true"] {
+  color: var(--accent);
+  background: var(--raised);
+  font-weight: 700;
+}
+.taskControls {
+  display: grid;
+  grid-template-columns: minmax(0, 2fr) minmax(0, 3fr);
+  gap: 8px;
+  margin: 4px 0 14px;
+}
+.taskControls select {
+  width: 100%;
+  min-width: 0;
+  padding-inline: 10px;
+}
+.taskSection {
+  margin: 0;
+  padding: 0;
+}
+.taskSection + .taskSection {
+  margin-top: 16px;
+}
+.taskSection h3 {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  margin: 0;
+  font-size: 0.94rem;
+  color: var(--accent);
+  padding: 4px 0 6px;
+}
+.taskSection h3 span {
+  background: var(--raised);
+  color: var(--sub);
+  font-size: 0.8rem;
+  padding: 1px 8px;
+  border-radius: 12px;
+}
+.reviewStart {
+  display: block;
+  margin: 10px 0 0;
+  color: var(--accent);
+  font-weight: 700;
+}
+.reviewRule {
+  color: var(--sub);
+  font-size: 0.88rem;
+  margin: 0 0 10px;
+}
