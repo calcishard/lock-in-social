@@ -4,7 +4,7 @@ A private semester planner with friends, opt-in group rankings, medals and live 
 
 ## Which version should I edit?
 
-This folder holds the hosted Social app from version 7 (source `7f1f1e4`). Work from `hosted/` for the study rooms, group leaderboards, 20 medals and modular planner. Its server relies on Site identity, D1 and R2. The [repository root](../README.md) remains the independent Node and SQLite edition with password sign-in and an MCP server. Each edition has its own package lock, tests and data.
+This folder holds the hosted Social app from version 8 (source `6cc828a`). Work from `hosted/` for the study rooms, group leaderboards, 20 medals and modular planner. Its server relies on Site identity, D1 and R2. The [repository root](../README.md) remains the independent Node and SQLite edition with password sign-in and an MCP server. Each edition has its own package lock, tests and data.
 
 Run all commands below **inside this directory**. For a new Site, keep its own project ID when copying the DB and BUCKET bindings from `.openai/hosting.json`. Replace the example push subject in `app/server/push.ts` with the deployment's HTTPS contact URL before enabling push. Use the managed host to supply authenticated headers. Do not expose the development server directly. This source copy does not include accounts, local databases, credentials or the private deployment ID. A GitHub commit here does not redeploy the Site.
 
