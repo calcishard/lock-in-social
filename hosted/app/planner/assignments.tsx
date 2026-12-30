@@ -1,10 +1,10 @@
 import { TaskGroups } from "./task-groups";
-import { clock, duration, fmt } from "@/app/dates";
 import { isWork, type Data, type Item } from "@/app/model";
-import { ItemRow } from "@/app/planner/item-row";
+import { TaskRow } from "./task-row";
+import { taskLinks } from "./task-links";
 import { plan } from "@/app/planner/study-plan";
 import type { Navigate } from "@/app/shell/navigation";
-import { Button, CourseIcon } from "@/app/shell/ui";
+import { Button } from "@/app/shell/ui";
 import { Plus } from "lucide-react";
 
 export function Assignments({
@@ -31,36 +31,7 @@ export function Assignments({
   always?: boolean;
 }) {
   const { courses } = data;
-  function reviewRow(i: Item, d: string) {
-    const minutes = reviewMinutes.get(i) ?? 0;
-    return (
-      <div className="entry" key={i.id}>
-        <Button kind="rowmain" onClick={() => open(i)}>
-          <CourseIcon c={i.c} />
-          <span>
-            <strong>{i.title}</strong>
-            <small>
-              {courses[i.c]} · Review {duration(minutes)}
-            </small>
-          </span>
-        </Button>
-        {d === today ? (
-          <Button
-            kind="soft"
-            onClick={() => {
-              review(i, minutes);
-            }}
-          >
-            Log time
-          </Button>
-        ) : (
-          <Button kind="text" onClick={() => go("exams")}>
-            Exam plan
-          </Button>
-        )}
-      </div>
-    );
-  }
+  const sourceLink = taskLinks(data.items, courses, data.links);
   const assignments = data.items.filter(
     (i) =>
       i.type === "Assignment" &&
@@ -91,56 +62,21 @@ export function Assignments({
           courses={courses}
           allWork={allWork}
           items={[...assignments, ...reviews, ...due]}
-          render={(i, all) => {
-            if (all)
-              return (
-                <ItemRow key={i.id} i={i} open={open} course={courses[i.c]} />
-              );
-            if (i.type !== "Assignment" && i.date !== d) return reviewRow(i, d);
-            if (!released.has(i))
-              return (
-                <ItemRow key={i.id} i={i} open={open} course={courses[i.c]} />
-              );
-            return (
-              <div className="entry" key={i.id}>
-                <Button kind="rowmain" onClick={() => open(i)}>
-                  <CourseIcon c={i.c} />
-                  <span>
-                    <strong>
-                      {i.status === "Not started" ? "Start " : ""}
-                      {i.title}
-                    </strong>
-                    <small>
-                      {courses[i.c]} ·{" "}
-                      {i.date
-                        ? "Due " + fmt(i.date) + " " + clock(i.time)
-                        : "Due date TBD"}
-                    </small>
-                  </span>
-                </Button>
-                <Button
-                  kind="soft"
-                  onClick={() =>
-                    i.status === "Completed"
-                      ? open(i)
-                      : replace({
-                          ...i,
-                          status:
-                            i.status === "Not started"
-                              ? "Started"
-                              : "Completed",
-                        })
-                  }
-                >
-                  {i.status === "Not started"
-                    ? "Start"
-                    : i.status === "Started"
-                      ? "Complete"
-                      : "Completed"}
-                </Button>
-              </div>
-            );
-          }}
+          render={(i) => (
+            <TaskRow
+              key={i.id}
+              item={i}
+              course={courses[i.c]}
+              link={sourceLink(i)}
+              minutes={reviewMinutes.get(i) ?? 0}
+              today={today}
+              selectedDay={d}
+              open={open}
+              replace={replace}
+              review={review}
+              examPlan={() => go("exams")}
+            />
+          )}
         />
       )}
       {!allWork.length && (

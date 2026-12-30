@@ -3,6 +3,8 @@ import { type Data, type Item } from "@/app/model";
 import { plan, automaticReview, reviewDays } from "@/app/planner/study-plan";
 import { Button, CourseIcon, Meter } from "@/app/shell/ui";
 import { Pencil, Plus } from "lucide-react";
+import { TaskSourceButton } from "./task-row";
+import { taskLinks } from "./task-links";
 
 export function ExamPlan({
   replace,
@@ -22,6 +24,7 @@ export function ExamPlan({
   review: (i: Item, n: number) => void;
 }) {
   const { courses, goal } = data;
+  const sourceLink = taskLinks(data.items, courses, data.links);
   function examCard({
     i,
     schedule: p,
@@ -43,6 +46,7 @@ export function ExamPlan({
               </small>
             </span>
           </div>
+          <TaskSourceButton link={sourceLink(i)} />
           <Button kind="icon" title="Edit exam" onClick={() => open(i)}>
             <Pencil size={18} />
           </Button>
