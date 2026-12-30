@@ -12,6 +12,7 @@ import "@/app/styles/community.css";
 import "@/app/styles/groups.css";
 import "@/app/styles/rooms.css";
 import "@/app/styles/pilot.css";
+import "@/app/styles/review.css";
 
 export const metadata: Metadata = {
   title: "Lock In! Social",

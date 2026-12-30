@@ -38,6 +38,7 @@ export type Item = {
   done: number;
   weight: string;
   prep: string;
+  prepMode?: "auto" | "custom";
   group?: string;
   history?: Record<string, number>;
   room?: string;
@@ -120,6 +121,7 @@ export function newItem(type: string, c: number, day: string): Item {
     done: 0,
     weight: "",
     prep: day,
+    ...(isExam(type) ? { prepMode: "auto" as const } : {}),
   };
 }
 
