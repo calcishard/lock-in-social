@@ -1,0 +1,341 @@
+.jumpContent {
+  position: fixed;
+  z-index: 200;
+  left: 16px;
+  top: -180px;
+  background: var(--panel);
+  color: white;
+  padding: 14px;
+}
+.jumpContent:focus {
+  top: 18px;
+}
+:where(button, a, select, input, textarea, summary):focus-visible {
+  outline: 3px solid var(--accent);
+  outline-offset: 3px;
+}
+.pilot {
+  overflow-wrap: anywhere;
+  min-width: 0;
+}
+.pilot summary,
+.pilot h2,
+.introFoot span,
+.cut,
+.loadRow,
+.heatHead {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+.pilot h2 svg {
+  color: var(--accent);
+  width: 21px;
+}
+.pilot summary {
+  cursor: pointer;
+  min-height: 48px;
+  font-weight: 750;
+  color: var(--bright, #fff);
+}
+.pilot summary:after {
+  content: "+";
+  font-size: 1.3rem;
+  color: var(--accent);
+  margin-left: auto;
+}
+.pilot details[open] > summary:after {
+  content: "−";
+}
+.pilot details,
+.pilot .decision,
+.pilot .loadRow {
+  border-top: 1px solid var(--line);
+  margin: 0;
+}
+.pilot details[open],
+.pilot .decision {
+  padding-bottom: 15px;
+}
+.pilot label,
+.pilot details p,
+.pilot small,
+.pilot .rowmain span {
+  display: block;
+}
+.pilot .checkline {
+  display: flex;
+  min-height: 42px;
+  align-items: center;
+  gap: 12px;
+}
+.pilot input[type="checkbox"] {
+  accent-color: var(--highlight);
+}
+.pilot p,
+.pilot label,
+.pilot form small,
+.notices p {
+  margin-block: 8px;
+  line-height: 1.55;
+}
+.pilot p:empty {
+  display: none;
+}
+.pilot .cut,
+.cut,
+.heatHead,
+.loadRow {
+  justify-content: space-between;
+  flex-wrap: wrap;
+  padding-block: 10px;
+}
+.pilot .cut span,
+.pilot .loadRow span {
+  min-width: 0;
+  white-space: normal;
+}
+.pilot .loadRow .rowmain {
+  flex: 1;
+  min-width: min(180px, 100%);
+  text-align: left;
+  justify-content: flex-start;
+}
+.pilot .loadRow form {
+  flex-basis: 100%;
+}
+.pilot .loadRow small {
+  font-size: 0.9rem;
+}
+.pilot .decision {
+  padding: 16px;
+  border-left: 4px solid var(--accent);
+  background: var(--well, var(--base));
+  border-radius: 10px;
+  margin-block: 10px;
+}
+.heatDays {
+  display: grid;
+  grid-template-columns: repeat(7, minmax(0, 1fr));
+  gap: 6px;
+}
+.heatDays button {
+  border-radius: 11px;
+  padding: 12px 0;
+  min-width: 0;
+  display: grid;
+  gap: 4px;
+  color: white;
+  box-shadow: inset 0 0 0 1px var(--line);
+  font-variant-numeric: tabular-nums;
+}
+.heatDays button small {
+  color: inherit;
+  opacity: 0.92;
+}
+.heatDays button[aria-pressed="true"] {
+  box-shadow: inset 0 0 0 2px var(--accent);
+}
+.heatDays .over b {
+  color: #ffda97;
+}
+.intro {
+  max-width: 1160px;
+  margin: auto;
+  padding: clamp(18px, 4vw, 58px);
+  position: relative;
+}
+.intro > .cut {
+  font-weight: 800;
+}
+.intro h1 {
+  font-size: clamp(2.55rem, 5.9vw, 4.7rem);
+  line-height: 1;
+  letter-spacing: -0.055em;
+  font-weight: 950;
+}
+.intro em {
+  font-style: normal;
+  color: var(--highlight);
+}
+.intro .primary {
+  padding: 15px 24px;
+  font-size: 1.05rem;
+}
+.intro .heroPilot p {
+  max-width: 460px;
+  font-size: 1.18rem;
+  margin: 24px 0;
+}
+.heroPilot {
+  display: grid;
+  grid-template-columns: 1.18fr 1fr;
+  align-items: center;
+  gap: clamp(30px, 6vw, 84px);
+  padding: clamp(36px, 8vh, 105px) 0;
+}
+.previewPlan {
+  background: linear-gradient(130deg, var(--raised), var(--panel));
+  border-radius: 24px;
+  box-shadow:
+    0 32px 90px #0006,
+    0 0 0 1px #ffffff19;
+  padding: clamp(16px, 2.2vw, 32px);
+  min-width: 0;
+}
+.previewPlan > .cut:first-child strong {
+  font-size: 1.6rem;
+}
+.previewPlan progress {
+  accent-color: var(--highlight);
+  width: 100%;
+  height: 9px;
+}
+.demoDay {
+  padding: 16px;
+  display: flex;
+  gap: 16px;
+  align-items: center;
+  border-radius: 12px;
+  margin-block: 10px;
+  background: var(--base);
+}
+.demoDay span {
+  border-left: 3px solid var(--highlight);
+  padding-left: 12px;
+  flex: 1;
+}
+.demoDay:nth-child(3) span {
+  border-color: var(--aqua);
+}
+.demoDay:nth-child(4) span {
+  border-color: #f1c172;
+}
+.demoDay time {
+  font-size: 0.84rem;
+  color: var(--sub);
+  width: 45px;
+}
+.introFoot {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 18px;
+  justify-content: space-between;
+  padding-block: 25px;
+  font-weight: bold;
+}
+.introFoot svg {
+  color: var(--accent);
+  width: 20px;
+}
+.view-large {
+  font-size: 119% !important;
+}
+:root.view-contrast {
+  --canvas: black;
+  --bar: black;
+  --base: #000;
+  --well: #050505;
+  --raised: #252525;
+  --panel: #121212;
+  --accent: #ffcf72;
+  --highlight: #ffcf72;
+  --muted: #fff;
+  --bright: #fff;
+  --sub: #eee;
+  --line: #999;
+  --button: #333;
+}
+.view-contrast :is(p, small, summary, label, .hint) {
+  color: white;
+}
+.view-contrast :is(button.primary, .primary) {
+  background: #ffe6ab;
+  color: black;
+  box-shadow: none;
+}
+.view-contrast :is(input, select, textarea) {
+  background: black;
+  color: white;
+  border: 1px solid white;
+}
+.view-contrast :focus-visible {
+  outline: 3px solid cyan !important;
+}
+.roomRoster {
+  display: none;
+}
+.view-list .roomRoster {
+  display: block;
+  padding: 14px 22px;
+  background: var(--base);
+}
+.view-list .roomStage {
+  display: none;
+}
+.roomRoster .cut {
+  border-bottom: 1px solid var(--line);
+}
+.view-calm *,
+.view-calm *::before,
+.view-calm *::after {
+  animation: none !important;
+  transition: none !important;
+  scroll-behavior: auto !important;
+}
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation: none !important;
+    transition: none !important;
+    scroll-behavior: auto !important;
+  }
+}
+@media (max-width: 740px) {
+  .heroPilot {
+    grid-template-columns: 1fr;
+  }
+  .intro h1 {
+    font-size: clamp(2.3rem, 12vw, 4.8rem);
+  }
+  .introFoot {
+    display: grid;
+  }
+  .heatDays {
+    gap: 3px;
+  }
+  .heatDays button {
+    font-size: clamp(0.68rem, 3vw, 0.94rem);
+    border-radius: 7px;
+  }
+  .heatDays button small {
+    font-size: inherit;
+  }
+  .pilot input,
+  .pilot select,
+  .pilot textarea {
+    font-size: max(16px, 1rem);
+  }
+  .pilot .text,
+  .pilot .ghost,
+  .pilot .primary {
+    min-height: 44px;
+  }
+  .pilot .heatHead {
+    gap: 4px;
+    font-size: 0.94rem;
+  }
+  .pilot .heatHead .icon {
+    width: 38px;
+  }
+}
+@media (max-width: 370px) {
+  .heatDays {
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+  }
+  .demoDay {
+    padding: 12px;
+    gap: 6px;
+  }
+}

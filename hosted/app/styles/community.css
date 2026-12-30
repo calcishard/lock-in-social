@@ -1,0 +1,493 @@
+.setup {
+  display: grid;
+  gap: 20px;
+  max-width: 710px;
+  margin: 0 auto;
+  padding: 6vh 0;
+  position: relative;
+}
+.setup > h1 {
+  margin: 0;
+}
+.setup > p {
+  margin-top: -14px;
+}
+.login {
+  max-width: 440px;
+  padding-top: clamp(32px, 9vh, 116px);
+}
+.login .card {
+  overflow: hidden;
+  padding: 0;
+}
+.loginCover {
+  height: 142px;
+  background: url(/banner.svg) center/cover;
+  position: relative;
+}
+.loginCover svg {
+  position: absolute;
+  bottom: -32px;
+  left: 26px;
+  filter: drop-shadow(0 5px 6px #0003);
+}
+.loginBody {
+  padding: 50px 28px 28px;
+}
+.loginBody p {
+  margin: 6px 0 22px;
+}
+.loginBody small {
+  margin-top: -10px;
+}
+.formCard form {
+  gap: 14px;
+}
+.formCard h3 {
+  margin: 5px 0 0;
+}
+.formCard summary,
+details.card > summary,
+details > summary {
+  cursor: pointer;
+  color: var(--accent);
+  font-weight: 750;
+}
+details[open] > summary {
+  margin-bottom: 15px;
+}
+.courseInputs,
+.friendSearch {
+  display: flex;
+  gap: 10px;
+  align-items: center;
+  flex-direction: row;
+}
+.courseInputs input:first-child {
+  width: 39%;
+}
+.courseInputs input:nth-child(2),
+.friendSearch input {
+  flex: 1;
+}
+.formCard form > .text {
+  align-self: start;
+}
+.idName,
+.idName strong,
+.idName small,
+.friendRow strong,
+.visitorBio p,
+.session strong {
+  overflow-wrap: anywhere;
+  min-width: 0;
+}
+.courseBar,
+.courseBar:has(.c4) {
+  display: flex;
+  justify-content: flex-start;
+  overflow-x: auto;
+  flex-wrap: nowrap;
+  scrollbar-width: none;
+  gap: clamp(14px, 3vw, 30px);
+}
+.courseBar button,
+.courseBar:has(.c4) button {
+  flex: none;
+  white-space: nowrap;
+  width: auto;
+}
+.desktopNav {
+  gap: clamp(12px, 1.4vw, 22px);
+}
+.desktopNav button {
+  white-space: nowrap;
+  font-size: 0.94rem;
+}
+.quickActions {
+  flex-shrink: 0;
+}
+.count {
+  margin-left: 4px;
+  border-radius: 12px;
+  background: var(--highlight);
+  color: #261326;
+  font-size: 0.8rem;
+  padding: 1px 6px;
+}
+.badgeShelf h2,
+.friendRow span,
+.visitorBio span,
+.card header h2,
+.socialNotice,
+.noMedal {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.badgeShelf h2 > svg,
+.card header h2 > svg {
+  color: var(--accent);
+}
+.badgeShelf h2 small {
+  font-size: 0.87rem;
+  white-space: nowrap;
+}
+.badgeShelf header {
+  flex-wrap: wrap;
+  gap: 10px;
+}
+.badgeShelf .noMedal {
+  gap: 16px;
+  font-size: 0.94rem;
+}
+.noMedal .jewel {
+  zoom: 0.76;
+}
+.badgeGrid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(142px, 1fr));
+  gap: 12px;
+  margin-top: 18px;
+}
+.badgeLine {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 10px;
+}
+.badgeLine button {
+  padding: 2px;
+  border-radius: 18px;
+}
+.badgeCard {
+  padding: 20px 12px 16px;
+  background: var(--base);
+  border: 1px solid var(--line);
+  border-radius: 14px;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  justify-content: start;
+  min-width: 0;
+}
+.badgeCard.earned {
+  background: linear-gradient(160deg, #ffffff0c, transparent), var(--raised);
+}
+.badgeCard strong {
+  margin-top: 8px;
+}
+.badgeCard progress {
+  width: 80%;
+  height: 5px;
+  border-radius: 9px;
+  accent-color: var(--highlight);
+  margin-top: 8px;
+}
+.badgeCard progress::-webkit-progress-bar {
+  border-radius: 9px;
+  background: #ffffff1c;
+}
+.badgeCard progress::-webkit-progress-value {
+  border-radius: 9px;
+  background: var(--highlight);
+}
+.jewel {
+  display: inline-grid;
+  flex-shrink: 0;
+  position: relative;
+  place-items: center;
+  width: 68px;
+  height: 72px;
+  isolation: isolate;
+  --metal: #ffa975;
+  --core: #ac442a;
+  --glow: #ffdfab;
+  --rim: linear-gradient(
+    135deg,
+    var(--glow) 15%,
+    var(--metal) 38%,
+    white 45%,
+    var(--metal) 55%,
+    var(--core) 95%
+  );
+  filter: drop-shadow(0 4px 3px #0004);
+  transition: transform 0.22s;
+}
+.jewel::before,
+.jewel::after {
+  content: "";
+  position: absolute;
+  z-index: -1;
+  inset: 1px;
+  clip-path: polygon(
+    50% 0,
+    91% 17%,
+    100% 58%,
+    80% 84%,
+    50% 100%,
+    20% 84%,
+    0 58%,
+    9% 17%
+  );
+  background: var(--rim);
+}
+.jewel::after {
+  inset: 5px;
+  background:
+    repeating-conic-gradient(
+      from 10deg,
+      #fff2 0 15deg,
+      transparent 15deg 30deg
+    ),
+    linear-gradient(var(--core), #241631 95%);
+}
+.jewel > span {
+  display: grid;
+  place-items: center;
+  margin-top: -7px;
+  width: 44px;
+  height: 44px;
+  border: 2px solid var(--metal);
+  border-radius: 50%;
+  background: linear-gradient(155deg, var(--core), #211631);
+  color: var(--glow);
+  box-shadow:
+    0 1px 3px #17091e,
+    inset 0 1px 6px #ffffff30;
+}
+.jewel b {
+  position: absolute;
+  bottom: 9px;
+  background: var(--rim);
+  font: 900 12px/14px system-ui;
+  color: #371936;
+  min-width: 30px;
+  text-align: center;
+  border-radius: 6px;
+  padding: 0 4px;
+}
+.rarity1 {
+  --core: #436db3;
+  --metal: #81deff;
+  --glow: #eeffff;
+}
+.rarity2 {
+  --core: #c66e0c;
+  --metal: #ffcc48;
+  --glow: #fff9a2;
+}
+.rarity3 {
+  --core: #743ccb;
+  --metal: #ffa8f1;
+  --glow: #c3fff9;
+  --rim: linear-gradient(
+    125deg,
+    #6bfce8,
+    #ef9dff 32%,
+    #fff 50%,
+    #ffc186 70%,
+    #cc8efc
+  );
+}
+.locked {
+  filter: grayscale(1);
+  opacity: 0.42;
+}
+.locked span {
+  color: #d4cbd1;
+}
+button:is(:hover, :focus-visible) .jewel {
+  transform: translateY(-4px) rotate(-5deg) scale(1.08);
+}
+.medalDetail {
+  max-width: min(90vw, 370px);
+}
+.medalDetail .inside {
+  text-align: center;
+  position: relative;
+  padding: 38px 24px;
+}
+.medalDetail .icon {
+  position: absolute;
+  right: 12px;
+  top: 12px;
+}
+.medalDetail .jewel {
+  zoom: 1.55;
+}
+.medalDetail h2 {
+  margin-top: 12px;
+}
+.medalDetail p {
+  margin: 16px 0;
+}
+.medalDetail strong {
+  color: var(--accent);
+}
+.visitor {
+  display: grid;
+  gap: var(--gap);
+  --panel: color-mix(in srgb, var(--highlight) 10%, #222);
+  --strip: color-mix(in srgb, var(--highlight) 15%, #2c242d);
+}
+.visitor .identity {
+  background: var(--strip);
+}
+.visitorBio {
+  padding: 20px 26px;
+}
+.visitorBio span {
+  font-weight: 800;
+  color: var(--accent);
+}
+.visitorBio p {
+  margin-bottom: 12px;
+}
+.friendLevel {
+  margin-left: auto;
+  white-space: nowrap;
+  color: var(--accent);
+}
+.friendRow {
+  padding: 14px 0;
+  width: 100%;
+  border-bottom: 1px solid var(--line);
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  flex-wrap: wrap;
+  text-align: left;
+  justify-content: flex-start;
+  color: inherit;
+}
+.friendRow img {
+  width: 48px;
+  height: 48px;
+  object-fit: cover;
+  border-radius: 15px;
+}
+.friendRow strong {
+  margin-right: auto;
+  flex: 1;
+  min-width: 65px;
+}
+.friendRow small {
+  display: block;
+}
+.friendRow span,
+.friendRow b,
+.myHandle {
+  color: var(--accent);
+}
+.myHandle {
+  margin-top: 10px;
+}
+.friendRow:last-child {
+  border: none;
+}
+.friendRow .live {
+  color: #71eac0;
+}
+button.friendRow:hover {
+  color: var(--accent);
+}
+.socialNotice {
+  justify-content: flex-start;
+  padding: 12px 19px;
+  background: var(--raised);
+  border-radius: 10px;
+  color: var(--accent);
+}
+[role="alert"] {
+  color: #ffb4c8;
+}
+form .checkline {
+  flex-direction: row;
+  align-items: center;
+}
+@media (max-width: 650px) {
+  .badgeGrid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 8px;
+  }
+  .badgeShelf h2 {
+    font-size: 1.08rem;
+  }
+  .badgeLine {
+    gap: 6px;
+  }
+  .badgeLine .jewel {
+    zoom: 0.85;
+  }
+  .setup .pair,
+  .formCard .pair {
+    display: grid;
+    grid-template-columns: 1fr;
+  }
+  .friendSearch {
+    gap: 6px;
+  }
+  .friendSearch button {
+    padding-inline: 12px;
+  }
+  .friendRow {
+    gap: 8px;
+  }
+  .formCard .courseInputs input {
+    padding: 9px 8px;
+  }
+  .visitor .identity {
+    flex-wrap: wrap;
+  }
+  .visitor .idName {
+    flex: 1;
+  }
+  .identity .idName {
+    min-width: 0;
+  }
+  .identity .idName small {
+    white-space: normal;
+  }
+  .visitorBio {
+    padding: 14px;
+  }
+  .visitorBio .actions {
+    flex-wrap: wrap;
+  }
+  .idName strong {
+    font-size: 1.04rem;
+  }
+  .loginBody {
+    padding-inline: 20px;
+  }
+  .badgeShelf header {
+    margin-bottom: 12px;
+  }
+  .badgeShelf .text {
+    font-size: 0.9rem;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .jewel {
+    transition: none;
+  }
+  button:is(:hover, :focus-visible) .jewel {
+    transform: none;
+  }
+}
+@media (min-width: 1001px) {
+  .desktopNav {
+    overflow-x: auto;
+    scrollbar-width: none;
+    min-width: 0;
+    gap: clamp(10px, 1.25vw, 20px);
+  }
+  .desktopNav button {
+    font-size: 0.9rem;
+    padding-inline: 0;
+  }
+  .mainBar {
+    gap: 20px;
+  }
+}

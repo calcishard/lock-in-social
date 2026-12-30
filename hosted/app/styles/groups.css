@@ -1,0 +1,437 @@
+/* The section switch stays within reach even when the drawer is closed. */
+.sectionSwitch,
+.teamTabs {
+  display: flex;
+  align-items: center;
+  gap: 3px;
+}
+.sectionSwitch {
+  padding: 4px;
+  background: #140d193d;
+  border-radius: 24px;
+  flex: none;
+}
+.sectionSwitch button,
+.teamTabs button {
+  border: 0;
+  min-height: 33px;
+  padding: 5px 14px;
+  color: var(--muted, #eddce7);
+  font-size: 0.93rem;
+  font-weight: 700;
+  gap: 2px;
+  border-radius: 20px;
+}
+.sectionSwitch button:hover,
+.teamTabs button:hover {
+  background: #ffffff12;
+}
+.sectionSwitch [aria-pressed="true"],
+.teamTabs [aria-pressed="true"] {
+  background: var(--strip, #59414e);
+  color: white;
+  box-shadow: 0 1px 4px #120d1429;
+}
+.mainBar .desktopNav button {
+  text-transform: none;
+}
+.mainBar .desktopNav {
+  gap: clamp(10px, 1.3vw, 16px);
+}
+.mainBar {
+  gap: 16px;
+}
+aside.open .brand {
+  padding: 18px 10px 6px;
+}
+aside.open h3 {
+  font-size: 0.83rem;
+  padding: 19px 12px 6px;
+}
+aside.open nav button {
+  min-height: 39px;
+}
+aside .count {
+  margin-left: auto;
+}
+.pageMast.standAlone {
+  border-radius: 12px;
+}
+.socialTabs {
+  display: none;
+}
+.courseBar {
+  scrollbar-width: none;
+}
+.courseBar::-webkit-scrollbar {
+  display: none;
+}
+.peopleLayout {
+  display: grid;
+  grid-template-columns: minmax(0, 1.3fr) minmax(0, 1fr);
+  gap: var(--gap);
+}
+.peopleList {
+  order: -1;
+}
+.peopleList .friendRow strong {
+  overflow-wrap: anywhere;
+}
+.shareFold summary {
+  display: flex;
+  gap: 9px;
+  align-items: center;
+  color: inherit;
+  font-weight: 700;
+}
+.shareFold summary::after {
+  content: "+";
+  margin-left: auto;
+  font-size: 1.2rem;
+  color: var(--accent);
+}
+.shareFold[open] summary::after {
+  content: "−";
+}
+.peopleTools .previewLink {
+  float: right;
+  margin-top: 10px;
+}
+.teams {
+  display: flex;
+  flex-direction: column;
+  gap: var(--gap);
+}
+.teams h2,
+.teamBack,
+.teamRow,
+.teamActions {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+}
+.teams header {
+  flex-wrap: wrap;
+  margin-bottom: 12px;
+}
+.teams header > div {
+  flex: 1;
+  min-width: 135px;
+}
+.teams h2 {
+  font-size: 1.15rem;
+  overflow-wrap: anywhere;
+}
+.teams h2::after,
+.peopleLayout h2::after {
+  display: none;
+}
+.teams h2 > svg,
+.peopleLayout h2 > svg {
+  color: var(--highlight);
+}
+.teams small {
+  font-size: 0.88rem;
+  color: var(--sub);
+  font-weight: 550;
+}
+.teamPick {
+  width: 100%;
+  color: inherit;
+  border-radius: 0;
+  text-align: left;
+}
+.teamPick:hover {
+  color: var(--accent);
+}
+.teamPick > svg,
+.peopleList .friendRow > svg {
+  color: var(--sub);
+}
+.teamRow {
+  gap: 14px;
+  padding: 14px 0;
+  text-align: left;
+  border-bottom: 1px solid var(--line);
+  min-width: 0;
+  flex-wrap: wrap;
+}
+.teamRow:last-child {
+  border: 0;
+  padding-bottom: 2px;
+}
+.teamRow strong {
+  flex: 1;
+  min-width: 100px;
+  overflow-wrap: anywhere;
+}
+.teamRow small {
+  display: block;
+  margin-top: 2px;
+}
+.teamRow img,
+.groupIcon,
+.teamInitial {
+  width: 42px;
+  height: 42px;
+  object-fit: cover;
+  border-radius: 13px;
+  display: grid;
+  place-items: center;
+  background: var(--soft-fill, #583349);
+  color: var(--accent);
+  font-weight: 800;
+}
+.teamInitial {
+  text-transform: uppercase;
+}
+.teamRow .teamActions {
+  margin-left: auto;
+}
+.teamRow .teamActions button {
+  min-height: 36px;
+}
+.createGroup,
+.teamManage {
+  padding-top: 15px;
+  margin-top: 10px;
+  border-top: 1px solid var(--line);
+}
+.createGroup button {
+  align-self: flex-start;
+  justify-self: start;
+}
+.teamManage h3 {
+  padding: 12px 0 3px;
+  color: var(--sub);
+}
+.teamBack {
+  padding: 0;
+  gap: 3px;
+  min-height: 30px;
+  margin: 0 0 12px -4px;
+}
+.teamHeading header {
+  margin-bottom: 0;
+}
+.teamHeading header h2 {
+  display: block;
+  padding: 0;
+  font-size: 1.4rem;
+}
+.teamNote {
+  color: var(--accent);
+  font-weight: 650;
+  margin: 8px 0;
+}
+.dangerLink {
+  margin-top: 14px;
+  color: #ffa4b0;
+}
+.teamTabs {
+  gap: 5px;
+}
+.teamTabs small {
+  margin-left: auto;
+}
+.teamTabs button {
+  background: transparent;
+}
+.teamTabs button[aria-pressed="true"] {
+  background: var(--soft-fill, #583349);
+  color: var(--accent);
+}
+.teamGrid {
+  align-items: start;
+}
+.teamGrid .ranking {
+  flex-wrap: nowrap;
+  gap: 11px;
+  padding: 13px 0;
+}
+.ranking .place {
+  color: var(--sub);
+  font-variant-numeric: tabular-nums;
+  font-weight: 750;
+  text-align: center;
+  width: 21px;
+}
+.ranking strong {
+  min-width: 0;
+}
+.ranking b {
+  font-variant-numeric: tabular-nums;
+}
+.ranking.own b,
+.ranking.own strong {
+  color: var(--accent);
+}
+.teamChart header strong {
+  color: var(--highlight);
+  font-size: 1.35rem;
+  font-weight: 800;
+}
+.dailyBars {
+  display: grid;
+  grid-template-columns: repeat(7, minmax(0, 1fr));
+  gap: 7px;
+  margin: 36px 0 15px;
+}
+.dailyBars > div {
+  text-align: center;
+  min-width: 0;
+}
+.dayTrack {
+  height: 133px;
+  display: flex;
+  align-items: end;
+  background: var(--base);
+  border-radius: 6px;
+  margin: 0 auto 6px;
+  max-width: 44px;
+}
+.dayTrack > div {
+  position: relative;
+  width: 100%;
+  background: linear-gradient(180deg, var(--highlight), var(--brand));
+  border-radius: 6px;
+}
+.dayTrack span {
+  position: absolute;
+  bottom: calc(100% + 4px);
+  left: 50%;
+  transform: translateX(-50%);
+  font-size: 0.8rem;
+  font-weight: 700;
+  white-space: nowrap;
+}
+@media (min-width: 1001px) and (max-width: 1100px) {
+  .mainBar {
+    gap: 12px;
+  }
+  .desktopNav {
+    gap: 11px !important;
+  }
+  .quickActions {
+    gap: 4px;
+  }
+  .sectionSwitch button {
+    padding-inline: 10px;
+  }
+  .roundBrand {
+    width: 52px;
+    height: 52px;
+  }
+}
+@media (max-width: 1000px) {
+  .mainBar {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+  }
+  .mainBar > .mobile.icon {
+    display: flex !important;
+  }
+  .socialTabs {
+    display: flex;
+    border-radius: 12px;
+    justify-content: center;
+    gap: 32px;
+  }
+  .socialTabs button {
+    font-size: 0.96rem;
+  }
+}
+@media (max-width: 760px) {
+  .peopleLayout,
+  .teamGrid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .peopleTools {
+    display: contents;
+  }
+  .peopleList {
+    order: 0;
+  }
+  .shareFold {
+    order: 1;
+  }
+  .teams header button {
+    font-size: 0.89rem;
+    padding: 8px 12px;
+  }
+  .teams h2 {
+    gap: 6px;
+  }
+  .teamTabs {
+    flex-wrap: wrap;
+  }
+  .teamTabs button {
+    padding-inline: 9px;
+  }
+  .teamTabs small {
+    font-size: 0.81rem;
+  }
+  .teamRow {
+    gap: 9px;
+  }
+  .teamRow strong {
+    min-width: 86px;
+  }
+  .teamRow.ranking strong {
+    min-width: 0;
+  }
+  .teamRow .teamActions {
+    gap: 3px;
+  }
+  .teamRow .teamActions button {
+    padding-inline: 9px;
+  }
+}
+@media (max-width: 600px) {
+  .mainBar {
+    gap: 6px;
+    justify-content: space-between;
+  }
+  .mainBar .quickActions > .icon {
+    display: none;
+  }
+  .mainBar .quickActions {
+    margin-left: 0;
+  }
+  .sectionSwitch {
+    margin: auto;
+  }
+  .sectionSwitch button {
+    padding-inline: 10px;
+  }
+  .mainBar .roundBrand {
+    height: 41px;
+    width: 41px;
+  }
+  .socialTabs {
+    gap: 20px;
+    padding-inline: 9px;
+  }
+  .socialTabs button {
+    font-size: 0.9rem;
+  }
+  .teams h2 {
+    font-size: 1.04rem;
+  }
+}
+@media (max-width: 365px) {
+  .mainBar .roundBrand {
+    display: none;
+  }
+  .socialTabs {
+    gap: 10px;
+  }
+  .teamTabs {
+    gap: 2px;
+  }
+  .teamTabs button {
+    font-size: 0.87rem;
+    padding-inline: 6px;
+  }
+}
