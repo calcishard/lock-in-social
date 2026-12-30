@@ -1,10 +1,38 @@
-import { days } from "@/app/dates";
+import { add, days } from "@/app/dates";
 import type { Data, Item } from "@/app/model";
 
+// A missing test weight means a short quiz until an actual weight is entered.
+// These thresholds affect scheduling only. Never infer a grade weight.
+export function reviewDays(item: Item) {
+  const weight = Number(item.weight);
+  if (item.type === "Final" || item.type === "Midterm" || weight >= 20)
+    return 14;
+  return weight >= 10 ? 10 : 7;
+}
+
+export function automaticReview(item: Item) {
+  // Earlier releases initialized prep and assigned to the creation day.
+  // Keep distinct dates on older records as manual choices.
+  return item.prepMode
+    ? item.prepMode === "auto"
+    : !item.prep || item.prep === item.assigned;
+}
+
+export function reviewStart(item: Item) {
+  if (!item.date || !Number.isFinite(Date.parse(item.date))) return "";
+  if (!automaticReview(item) && item.prep && item.prep <= item.date)
+    return item.prep;
+  return add(item.date, -reviewDays(item));
+}
+
 export function plan(i: Item, today: string) {
-  const start = i.prep > today ? i.prep : today;
-  const count = days(start, i.date);
-  const rem = i.status === "Completed" ? 0 : Math.max(0, i.minutes - i.done);
+  const scheduled = reviewStart(i);
+  const start = scheduled > today ? scheduled : today;
+  const count = scheduled ? Math.max(0, days(start, i.date)) : 0;
+  const rem =
+    i.status === "Completed" || i.status === "Reviewed"
+      ? 0
+      : Math.max(0, i.minutes - i.done);
   const logged =
     start === today ? Math.min(i.history?.[today] || 0, i.done) : 0;
   const first =
@@ -12,14 +40,14 @@ export function plan(i: Item, today: string) {
   const pace = count > 1 ? Math.ceil((rem - first) / (count - 1)) : rem;
   function portion(day: string) {
     const step = days(start, day);
-    if (step < 0 || day >= i.date || !rem) return 0;
+    if (!count || step < 0 || day >= i.date || !rem) return 0;
     if (!step) return first;
     return (
       Math.ceil(((rem - first) * step) / (count - 1)) -
       Math.ceil(((rem - first) * (step - 1)) / (count - 1))
     );
   }
-  return { start, count, rem, pace, portion, first, logged };
+  return { scheduled, start, count, rem, pace, portion, first, logged };
 }
 
 const bufferMinutes = 10;

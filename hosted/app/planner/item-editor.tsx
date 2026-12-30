@@ -1,4 +1,5 @@
-import { add } from "@/app/dates";
+import { automaticReview, reviewStart, reviewDays } from "./study-plan";
+import { add, fmt } from "@/app/dates";
 import {
   isExam,
   newItem,
@@ -123,7 +124,13 @@ export function ItemEditor({
                   url: i.url,
                   notes: i.notes,
                   ...(isExam(type) && test
-                    ? { date: i.date, time: i.time, prep: i.prep }
+                    ? {
+                        date: i.date,
+                        time: i.time,
+                        prep: i.prep,
+                        prepMode: automaticReview(i) ? "auto" : "custom",
+                        weight: i.weight,
+                      }
                     : {}),
                 });
               }}
@@ -193,7 +200,23 @@ export function ItemEditor({
         {test && (
           <>
             <div className="pair">
-              {field("Review starts", "prep", "date", true)}
+              <label>
+                Review start
+                <select
+                  value={automaticReview(i) ? "auto" : "custom"}
+                  onChange={(e) => {
+                    const mode = e.target.value === "auto" ? "auto" : "custom";
+                    patch({
+                      prepMode: mode,
+                      prep: reviewStart({ ...i, prepMode: "auto" }) || today,
+                    });
+                  }}
+                >
+                  <option value="auto">Automatic</option>
+                  <option value="custom">Custom date</option>
+                </select>
+              </label>
+
               <label>
                 Target hours
                 <input
@@ -212,6 +235,19 @@ export function ItemEditor({
                 />
               </label>
             </div>
+            {automaticReview(i) ? (
+              <p className="reviewRule" aria-live="polite">
+                {reviewStart(i)
+                  ? "Review starts " + fmt(reviewStart(i)) + " · "
+                  : ""}
+                {reviewDays(i)} days before the assessment.{" "}
+                {i.type === "Test" && !Number(i.weight)
+                  ? "Add a weight below to adjust the window."
+                  : ""}
+              </p>
+            ) : (
+              field("Review starts", "prep", "date", true)
+            )}
             <label>
               Review minutes already done
               <input

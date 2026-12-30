@@ -1,6 +1,6 @@
 import { add, clock, duration, fmt } from "@/app/dates";
 import { type Data, type Item } from "@/app/model";
-import { plan } from "@/app/planner/study-plan";
+import { plan, automaticReview, reviewDays } from "@/app/planner/study-plan";
 import { Button, CourseIcon, Meter } from "@/app/shell/ui";
 import { Pencil, Plus } from "lucide-react";
 
@@ -22,9 +22,14 @@ export function ExamPlan({
   review: (i: Item, n: number) => void;
 }) {
   const { courses, goal } = data;
-  function examCard(i: Item) {
-    const p = plan(i, today),
-      past = i.date < today,
+  function examCard({
+    i,
+    schedule: p,
+  }: {
+    i: Item;
+    schedule: ReturnType<typeof plan>;
+  }) {
+    const past = i.date < today,
       over = i.status === "Completed";
     return (
       <section key={i.id} className="card exam">
@@ -49,6 +54,18 @@ export function ExamPlan({
           </span>
         </div>
         <Meter value={i.done} max={i.minutes} />
+        {!over && !past && !!p.rem && !!p.scheduled && (
+          <small className="reviewStart">
+            {p.scheduled > today
+              ? "Review starts "
+              : p.scheduled === today
+                ? "Review starts today · "
+                : "Review window opened "}
+            {fmt(p.scheduled)} ·{" "}
+            {automaticReview(i) ? reviewDays(i) + "-day plan" : "Custom date"}
+            {i.weight ? " · " + i.weight + "%" : ""}
+          </small>
+        )}
         {!over && (
           <p>
             {past
@@ -112,8 +129,9 @@ export function ExamPlan({
         <div>
           <h2>Midterms, tests & finals</h2>
           <p>
-            Review time is spread across the days before each test. Each session
-            counts toward your daily course goal.
+            Quizzes and tests get 7 days of review, 10 days at 10% or more, and
+            14 days at 20% or more. Midterms and finals get 14 days. Each
+            session counts toward your daily course goal.
           </p>
         </div>
         <Button kind="primary" onClick={() => create("Midterm")}>
@@ -122,13 +140,13 @@ export function ExamPlan({
         </Button>
       </div>
       {exams.length ? (
-        <div className="grid equal">{exams.map(examCard)}</div>
+        <div className="grid equal">{plans.map(examCard)}</div>
       ) : (
         <section className="card">
           <h2>Plan your first review</h2>
           <p className="hint">
-            Choose a course, exam date, study target and start date. Your daily
-            plan will adjust as you log time.
+            Choose a course, exam date and study target. Your daily plan will
+            adjust as you log time.
           </p>
           {courses.map((name, c) => (
             <div className="entry" key={name}>

@@ -3,13 +3,22 @@ import { type Item } from "@/app/model";
 import { Button, safe } from "@/app/shell/ui";
 import { ExternalLink, Pencil } from "lucide-react";
 
-export function ItemRow({ i, open }: { i: Item; open: (i: Item) => void }) {
+export function ItemRow({
+  i,
+  open,
+  course,
+}: {
+  course?: string;
+  i: Item;
+  open: (i: Item) => void;
+}) {
   return (
     <div key={i.id} className="entry">
       <Button kind="rowmain" onClick={() => open(i)}>
         <span>
           <strong>{i.title}</strong>
           <small>
+            {course && course + " · "}
             {i.type}
             {i.weight ? " · " + i.weight + "%" : ""}
             {i.source ? " · " + i.source : ""}

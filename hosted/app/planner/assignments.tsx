@@ -1,3 +1,4 @@
+import { TaskGroups } from "./task-groups";
 import { clock, duration, fmt } from "@/app/dates";
 import { isWork, type Data, type Item } from "@/app/model";
 import { ItemRow } from "@/app/planner/item-row";
@@ -31,7 +32,7 @@ export function Assignments({
 }) {
   const { courses } = data;
   function reviewRow(i: Item, d: string) {
-    const p = plan(i, today);
+    const minutes = reviewMinutes.get(i) ?? 0;
     return (
       <div className="entry" key={i.id}>
         <Button kind="rowmain" onClick={() => open(i)}>
@@ -39,7 +40,7 @@ export function Assignments({
           <span>
             <strong>{i.title}</strong>
             <small>
-              {courses[i.c]} · Review {duration(p.portion(d))}
+              {courses[i.c]} · Review {duration(minutes)}
             </small>
           </span>
         </Button>
@@ -47,7 +48,7 @@ export function Assignments({
           <Button
             kind="soft"
             onClick={() => {
-              review(i, p.portion(d));
+              review(i, minutes);
             }}
           >
             Log time
@@ -67,11 +68,15 @@ export function Assignments({
         (d === today && i.assigned < d && i.status === "Not started")),
   );
   const released = new Set(assignments);
-  const reviews = exams.filter((i) => plan(i, today).portion(d) > 0),
+  const reviewMinutes = new Map(
+    exams.map((i) => [i, plan(i, today).portion(d)]),
+  );
+  const reviews = exams.filter((i) => (reviewMinutes.get(i) ?? 0) > 0),
     due = data.items.filter(
       (i) => isWork(i.type) && i.date === d && !released.has(i),
     );
-  return always || assignments.length + reviews.length + due.length > 0 ? (
+  const allWork = data.items.filter((i) => isWork(i.type));
+  return always || allWork.length > 0 ? (
     <section className="card">
       <header>
         <h2>Assignments & review</h2>
@@ -80,51 +85,67 @@ export function Assignments({
           Add
         </Button>
       </header>
-      {assignments.map((i) => (
-        <div className="entry" key={i.id}>
-          <Button kind="rowmain" onClick={() => open(i)}>
-            <CourseIcon c={i.c} />
-            <span>
-              <strong>
-                {i.status === "Not started" ? "Start " : ""}
-                {i.title}
-              </strong>
-              <small>
-                {courses[i.c]} ·{" "}
-                {i.date
-                  ? "Due " + fmt(i.date) + " " + clock(i.time)
-                  : "Due date TBD"}
-              </small>
-            </span>
-          </Button>
-          <Button
-            kind="soft"
-            onClick={() =>
-              i.status === "Completed"
-                ? open(i)
-                : replace({
-                    ...i,
-                    status:
-                      i.status === "Not started" ? "Started" : "Completed",
-                  })
-            }
-          >
-            {i.status === "Not started"
-              ? "Start"
-              : i.status === "Started"
-                ? "Complete"
-                : "Completed"}
-          </Button>
-        </div>
-      ))}
-      {due.map((i) => (
-        <ItemRow key={i.id} i={i} open={open} />
-      ))}
-      {reviews.map((i) => reviewRow(i, d))}
-      {!assignments.length && !reviews.length && !due.length && (
+      {allWork.length > 0 && (
+        <TaskGroups
+          key={d}
+          courses={courses}
+          allWork={allWork}
+          items={[...assignments, ...reviews, ...due]}
+          render={(i, all) => {
+            if (all)
+              return (
+                <ItemRow key={i.id} i={i} open={open} course={courses[i.c]} />
+              );
+            if (i.type !== "Assignment" && i.date !== d) return reviewRow(i, d);
+            if (!released.has(i))
+              return (
+                <ItemRow key={i.id} i={i} open={open} course={courses[i.c]} />
+              );
+            return (
+              <div className="entry" key={i.id}>
+                <Button kind="rowmain" onClick={() => open(i)}>
+                  <CourseIcon c={i.c} />
+                  <span>
+                    <strong>
+                      {i.status === "Not started" ? "Start " : ""}
+                      {i.title}
+                    </strong>
+                    <small>
+                      {courses[i.c]} ·{" "}
+                      {i.date
+                        ? "Due " + fmt(i.date) + " " + clock(i.time)
+                        : "Due date TBD"}
+                    </small>
+                  </span>
+                </Button>
+                <Button
+                  kind="soft"
+                  onClick={() =>
+                    i.status === "Completed"
+                      ? open(i)
+                      : replace({
+                          ...i,
+                          status:
+                            i.status === "Not started"
+                              ? "Started"
+                              : "Completed",
+                        })
+                  }
+                >
+                  {i.status === "Not started"
+                    ? "Start"
+                    : i.status === "Started"
+                      ? "Complete"
+                      : "Completed"}
+                </Button>
+              </div>
+            );
+          }}
+        />
+      )}
+      {!allWork.length && (
         <p className="hint">
-          New assignments appear on their release date. Exam review is scheduled
-          around your remaining workload.
+          Add your first assignment, quiz or exam to get started.
         </p>
       )}
     </section>

@@ -9,7 +9,12 @@ import {
   type Study,
 } from "@/app/model";
 import { ItemEditor } from "@/app/planner/item-editor";
-import { defaultTimes, slots } from "@/app/planner/study-plan";
+import {
+  automaticReview,
+  reviewStart,
+  defaultTimes,
+  slots,
+} from "@/app/planner/study-plan";
 import { Upcoming } from "@/app/planner/upcoming";
 import { ProfileEditor, useAppearance } from "@/app/profile/profile-editor";
 import type { Page } from "@/app/shell/navigation";
@@ -106,7 +111,9 @@ export function usePlannerDialogs({
       return;
     }
     if (isExam(i.type)) {
-      if (i.prep > i.date) {
+      i.prepMode = automaticReview(i) ? "auto" : "custom";
+      if (i.prepMode === "auto") i.prep = reviewStart(i);
+      if (!i.prep || i.prep > i.date) {
         say("Review must start by the exam date.");
         return;
       }
