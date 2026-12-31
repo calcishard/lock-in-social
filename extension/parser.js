@@ -106,8 +106,24 @@ function parseTime(s) {
   return String(h).padStart(2, "0") + ":" + m[2];
 }
 export function course(text, cfg) {
-  const s = String(text || "")
-    .toUpperCase()
+  const raw = String(text || "").toUpperCase();
+  const excluded = (code) =>
+    (cfg.excludedCourses || []).some((c) => key(c) === key(code));
+  // Shared Avenue shells can explicitly identify the enrolled course after
+  // the combined title (e.g. "All Sections of … - MATH 1ZB3").
+  // Do not infer a member of a combined shell without that label or enrolment.
+  const explicit = raw.match(
+    /\bALL SECTIONS OF\b[^,]*?\s[-–—]\s*([A-Z]{2,12})\s+(\d[A-Z][A-Z0-9]\d)(?=\s*(?:,|$|[-–—]))/,
+  );
+  if (explicit) {
+    const code = explicit[1] + " " + explicit[2];
+    if (excluded(code)) return "";
+    return (
+      cfg.courses.find((c) => key(c) === key(code)) ||
+      (cfg.discover ? code : "")
+    );
+  }
+  const s = raw
     .replace(
       /\b([A-Z]{2,12})\s+(\d[A-Z][A-Z0-9]\d)\s+AND\s+(\d[A-Z][A-Z0-9]\d)\b/g,
       "$1 $2 $1 $3",
@@ -123,7 +139,7 @@ export function course(text, cfg) {
     if (!parts.length) return false;
     return new RegExp("(?:^| )" + parts.join(" *") + "(?: |$)").test(s);
   });
-  if (matched.length === 1) return matched[0];
+  if (matched.length === 1) return excluded(matched[0]) ? "" : matched[0];
   if (matched.length || !cfg.discover) return "";
   const candidates = [
     ...new Set(
@@ -134,9 +150,7 @@ export function course(text, cfg) {
   ];
   if (candidates.length !== 1) return "";
   const code = candidates[0];
-  return (cfg.excludedCourses || []).some((c) => key(c) === key(code))
-    ? ""
-    : code;
+  return excluded(code) ? "" : code;
 }
 // Select only safe listing links already exposed by the collector. On the
 // Brightspace homepage, unrelated news headings can mention multiple terms.
@@ -155,7 +169,9 @@ export function navigationTargets(page, cfg, source) {
     if (item.courseHome)
       return (
         term === true ||
-        (term === null && (cfg.courses.includes(c) || selected === true))
+        (term === null &&
+          selected !== false &&
+          (cfg.courses.includes(c) || selected === true))
       );
     return source === "Avenue" || term === true;
   });

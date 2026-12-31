@@ -1,6 +1,10 @@
 // Runs in the isolated extension world. No cookies, storage, requests,
 // window application globals, hidden fields, assessment contents or raw HTML.
-export async function collectVisible(source, expandMenu = false) {
+export async function collectVisible(
+  source,
+  expandMenu = false,
+  semesterStart = "",
+) {
   const path = location.pathname.toLowerCase();
   if (
     source === "Mosaic" &&
@@ -93,6 +97,46 @@ export async function collectVisible(source, expandMenu = false) {
       roots = shadowRoots();
     }
   }
+  // Avenue defaults to the current term even when the planner is set to the
+  // next one. Select the exact visible semester tab on our temporary roster.
+  const termLabel = (e) => text(e, 100) || e.getAttribute("aria-label") || "";
+  const normalizedTerm = (s) => {
+    const m = s.match(
+      /^(?:(20\d{2})\s+(Winter|Fall|Spring(?:\s*\/\s*Summer)?|Summer)|(Winter|Fall|Spring(?:\s*\/\s*Summer)?|Summer)\s+(20\d{2}))(?:\s+Term)?$/i,
+    );
+    if (!m) return "";
+    const season = (m[2] || m[3]).toLowerCase();
+    return (
+      (m[1] || m[4]) + " " + (/spring|summer/.test(season) ? "summer" : season)
+    );
+  };
+  const selectedTermLabel = () =>
+    all('[aria-selected="true"],[aria-current="true"],d2l-tab[selected]')
+      .map(termLabel)
+      .find((s) => normalizedTerm(s));
+  if (source === "Avenue" && pageKind === "roster" && semesterStart) {
+    const month = Number(semesterStart.slice(5, 7));
+    const target =
+      semesterStart.slice(0, 4) +
+      " " +
+      (month <= 4 ? "winter" : month <= 8 ? "summer" : "fall");
+    // The course widget and its shadow roots are loaded asynchronously.
+    for (let attempt = 0; attempt < 5; attempt++) {
+      const tab = all('[role="tab"],d2l-tab').find(
+        (e) => normalizedTerm(termLabel(e)) === target,
+      );
+      if (tab) {
+        if (normalizedTerm(selectedTermLabel() || "") !== target) {
+          tab.click();
+          await new Promise((resolve) => setTimeout(resolve, 900));
+          roots = shadowRoots();
+        }
+        break;
+      }
+      await new Promise((resolve) => setTimeout(resolve, 300));
+      roots = shadowRoots();
+    }
+  }
   const headings = all("h1,h2,h3,[role=heading],d2l-navigation-course-selector")
     .slice(0, 24)
     .map((e) => text(e, 180));
@@ -123,16 +167,7 @@ export async function collectVisible(source, expandMenu = false) {
     );
     if (courseLabel) headings.push(courseLabel[0]);
   }
-  const selectedTerm =
-    source === "Avenue"
-      ? all('[aria-selected="true"],[aria-current="true"],d2l-tab[selected]')
-          .map((e) => text(e, 100))
-          .find((s) =>
-            /^(?:20\d{2}\s+(?:Winter|Fall|Spring|Summer)|(?:Winter|Fall|Spring|Summer)\s+20\d{2})(?:\s+Term)?$/i.test(
-              s,
-            ),
-          )
-      : undefined;
+  const selectedTerm = source === "Avenue" ? selectedTermLabel() : undefined;
   const context = [title, ...headings].join(" ");
   if (
     source === "Mosaic" &&
@@ -410,9 +445,12 @@ export async function collectVisible(source, expandMenu = false) {
       }
       if (u.origin !== location.origin) continue;
       const href = u.pathname + u.search;
-      const label =
-        text(a, 160) || (a.getAttribute("aria-label") || "").slice(0, 160);
       const courseHome = /^\/d2l\/home\/\d+\/?$/.test(u.pathname) && !u.search;
+      // Roster cards expose the full course/term in the accessible label.
+      const accessible = (a.getAttribute("aria-label") || "").trim();
+      const label = (
+        courseHome ? accessible || text(a, 300) : text(a, 160) || accessible
+      ).slice(0, 300);
       const list =
         /^\/d2l\/(?:le\/content\/\d+\/Home|le\/lessons\/\d+|lms\/dropbox\/(?:user\/folders_list|dropbox)\.d2l|lms\/quizzing\/(?:user\/quizzes_list|quizzing)\.d2l)$/i.test(
           u.pathname,

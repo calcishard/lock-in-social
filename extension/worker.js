@@ -175,7 +175,7 @@ async function pair() {
   await refreshTheme(tab).catch(() => {});
   return await get();
 }
-async function readTab(tab, source, expandMenu = false) {
+async function readTab(tab, source, expandMenu = false, semesterStart = "") {
   if (!tab?.id || sourceFor(tab.url) !== source)
     return { status: "unavailable" };
   try {
@@ -187,14 +187,14 @@ async function readTab(tab, source, expandMenu = false) {
             ...(source === "Mosaic" ? { allFrames: true } : {}),
           },
           func: collectVisible,
-          args: [source, expandMenu],
+          args: [source, expandMenu, semesterStart],
         })
         .catch(() =>
           source === "Mosaic"
             ? chrome.scripting.executeScript({
                 target: { tabId: tab.id },
                 func: collectVisible,
-                args: [source, expandMenu],
+                args: [source, expandMenu, semesterStart],
               })
             : [],
         ),
@@ -537,7 +537,7 @@ async function sync(manual) {
     if (!saved.handle || !saved.device) throw Error("Connect Lock In first.");
     if (!manual && !saved.automatic) return saved;
     const now = Date.now();
-    const due = ["Mosaic", "ChildsMath", "Avenue"].filter(
+    const due = ["Mosaic", "Avenue", "ChildsMath"].filter(
       (s) => manual || now - (saved.last?.[s] || 0) >= intervals[s] * 60000,
     );
     if (!due.length) return saved;
@@ -582,12 +582,24 @@ async function sync(manual) {
         const pages = await Promise.all(
           matching.map((t) => readTab(t, source)),
         );
+        // Don't change a student's open portal tabs. If none shows the
+        // requested Avenue semester, use a temporary roster tab instead.
+        const hasRoster = pages.some(
+          (p) =>
+            p.status === "visible" &&
+            p.pageKind === "roster" &&
+            (source !== "Avenue" ||
+              (termConfirmed(p.selectedTerm || "", cfg) === true &&
+                p.navigation?.some((x) => x.courseHome)) ||
+              p.navigation?.some(
+                (x) => x.courseHome && termConfirmed(x.title, cfg) === true,
+              )),
+        );
         if (
           (manual || saved.automatic) &&
           (!matching.length ||
-            ((source === "Avenue" || source === "ChildsMath") &&
-              !pages.some((p) => p.pageKind === "roster"))) &&
-          (!matching.length || saved.follow !== false)
+            ((source === "Avenue" || source === "ChildsMath") && !hasRoster)) &&
+          (!matching.length || source === "Avenue" || saved.follow !== false)
         ) {
           const opened = await chrome.tabs.create({
             url: entries[source],
@@ -596,7 +608,7 @@ async function sync(manual) {
           try {
             const tab = await tabComplete(opened.id);
             if (sourceFor(tab?.url) === source) {
-              let page = await readTab(tab, source, true);
+              let page = await readTab(tab, source, true, cfg.start);
               if (
                 source === "Avenue" &&
                 page.status === "visible" &&
@@ -607,6 +619,7 @@ async function sync(manual) {
                   await tabComplete(opened.id, 2500),
                   source,
                   true,
+                  cfg.start,
                 );
               }
               pages.push(page);
@@ -731,16 +744,25 @@ async function sync(manual) {
               /fall|winter|summer|spring/i.test(
                 [p.title, ...(p.headings || [])].join(" "),
               ),
-          ) && !report.items.length
+          ) &&
+          !report.items.length &&
+          !report.courses.length
             ? "No matching semester records; check the selected term."
-            : !report.items.length && report.outcome === "partial"
-              ? "No matching records across " +
-                pages.length +
-                " checked page(s). Open the course assignment or Important Dates list and retry."
-              : "";
+            : !report.items.length && report.courses.length
+              ? "Courses detected; no matching dated work or materials yet."
+              : !report.items.length && report.outcome === "partial"
+                ? "No matching records across " +
+                  pages.length +
+                  " checked page(s). Open the course assignment or Important Dates list and retry."
+                : "";
         await set({
           results: [
-            { ...receipt, detail: detail + trace, pages: pages.length },
+            {
+              ...receipt,
+              detectedCourses: report.courses.length,
+              detail: detail + trace,
+              pages: pages.length,
+            },
             ...(current.results || []).filter((r) => r.source !== source),
           ],
           last: { ...current.last, [source]: now },

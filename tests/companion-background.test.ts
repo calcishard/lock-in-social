@@ -416,8 +416,8 @@ test("paired browser automatically checks new portal work with all tabs closed",
     assert.deepEqual(
       second.map((r) => [r.source, r.added, r.skipped]),
       [
-        ["ChildsMath", 1, 0],
         ["Avenue", 0, 0],
+        ["ChildsMath", 1, 0],
       ],
     );
     assert.equal(read().items.length, initial.items.length + 2);

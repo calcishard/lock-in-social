@@ -100,3 +100,89 @@ test("ChildsMath reads labelled plain-text rows even when no list elements are p
     cleanup();
   }
 });
+
+test("Avenue selects the configured winter term and reads full accessible roster labels", async () => {
+  const base = "https://avenue.cllmcmaster.ca";
+  let selected = "2026 Fall";
+  let clicks = 0;
+  const tab = (label: string) => ({
+    innerText: label,
+    getAttribute: (name: string) =>
+      name === "aria-selected" ? String(selected === label) : null,
+    getClientRects: () => [1],
+    click: () => {
+      selected = label;
+      clicks++;
+    },
+  });
+  const fall = tab("2026 Fall");
+  const winter = tab("2027 Winter");
+  const math =
+    "MATH 1AA3:All Sections of Math 1AA3 and 1ZB3 - MATH 1ZB3, MATH_1AA3_kimg68_2271, 2027 Winter";
+  const dm =
+    "COMPSCI 1DM3:Discrete Mathematics for Computer Science, COMPSCI_1DM3_doliskaj_2271, 2027 Winter";
+  const card = (id: number, label: string) => ({
+    ...anchor(base + "/d2l/home/" + id, label, true),
+    innerText: label.split(":")[0],
+  });
+  const cleanup = fixture(
+    base + "/d2l/home",
+    "Homepage - McMaster University",
+    {},
+  );
+  try {
+    const doc = globalThis.document;
+    Object.defineProperty(doc, "querySelectorAll", {
+      value: (selector: string) => {
+        if (selector === '[role="tab"],d2l-tab') return [fall, winter];
+        if (
+          selector ===
+          '[aria-selected="true"],[aria-current="true"],d2l-tab[selected]'
+        )
+          return [selected === "2027 Winter" ? winter : fall];
+        if (selector === "a[href]")
+          return selected === "2027 Winter"
+            ? [card(829399, dm), card(826473, math)]
+            : [card(123, "COMPSCI 1JC3:Computational Thinking, 2026 Fall")];
+        return [];
+      },
+    });
+    const page = await collectVisible("Avenue", true, "2027-01-04");
+    assert.equal(clicks, 1);
+    assert.equal(page.selectedTerm, "2027 Winter");
+    assert.deepEqual(
+      page.navigation?.map((x) => x.title),
+      [dm, math],
+    );
+    const { discoverPage, navigationTargets, course } = await import(
+      "../extension/parser.js"
+    );
+    const cfg = {
+      courses: [],
+      discover: true,
+      start: "2027-01-04",
+      finish: "2027-04-30",
+    };
+    assert.deepEqual(discoverPage(page, cfg, "Avenue"), [
+      "COMPSCI 1DM3",
+      "MATH 1ZB3",
+    ]);
+    assert.equal(navigationTargets(page, cfg, "Avenue").length, 2);
+    assert.equal(
+      course("Math 1AA3/1ZB3 W27", { ...cfg, courses: ["MATH 1ZB3"] }),
+      "MATH 1ZB3",
+    );
+    assert.equal(course("Math 1AA3/1ZB3 W27", cfg), "");
+    assert.equal(course(math, { ...cfg, excludedCourses: ["MATH 1ZB3"] }), "");
+    assert.equal(
+      course(math, { ...cfg, courses: ["MATH 1AA3"], discover: false }),
+      "",
+    );
+    assert.equal(
+      course(math, { ...cfg, courses: ["MATH 1AA3", "MATH 1ZB3"] }),
+      "MATH 1ZB3",
+    );
+  } finally {
+    cleanup();
+  }
+});

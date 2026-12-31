@@ -80,3 +80,22 @@ test("all companion palettes and logo assets match the website", async () => {
       assert.ok(existsSync(new URL(icon, root)));
   }
 });
+
+test("pending course discovery is visible even without coursework", () => {
+  assert.equal(
+    portalStatus(
+      {
+        results: [
+          {
+            source: "Avenue",
+            outcome: "partial",
+            pending: 0,
+            detectedCourses: 2,
+          },
+        ],
+      },
+      "Avenue",
+    ).summary,
+    "2 courses detected · 0 records · Confirm in Lock In",
+  );
+});

@@ -32,7 +32,18 @@ export function portalStatus(state, source) {
     return {
       label: "Awaiting review",
       tone: "pending",
-      summary: result.pending + " records · Confirm in Lock In",
+      summary: [
+        result.detectedCourses !== undefined
+          ? result.detectedCourses +
+            (result.detectedCourses === 1
+              ? " course detected"
+              : " courses detected")
+          : "",
+        result.pending + " records",
+        "Confirm in Lock In",
+      ]
+        .filter(Boolean)
+        .join(" · "),
       detail,
     };
   const counts = [
