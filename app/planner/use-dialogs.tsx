@@ -107,7 +107,12 @@ export function usePlannerDialogs({
       say("Enter a title and use https:// for links.");
       return;
     }
-    if (i.type === "Assignment" && i.date && i.date < i.assigned) {
+    if (
+      i.type === "Assignment" &&
+      i.date &&
+      i.assigned &&
+      i.date < i.assigned
+    ) {
       say("The due date must be on or after release.");
       return;
     }

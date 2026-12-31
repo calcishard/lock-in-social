@@ -336,9 +336,19 @@ export async function collectVisible(
           ? !/^\/childsa\/forms\/[a-z0-9]+stuff\/announce\.php$/i.test(
               u.pathname,
             ) ||
-            [...u.searchParams].length > 1 ||
-            [...u.searchParams].some(
-              ([k, v]) => k !== "comp" || !/^(?:\d{1,3}|dates)$/.test(v),
+            !(
+              !u.search ||
+              (u.searchParams.size === 1 &&
+                u.searchParams.has("comp") &&
+                /^(?:\d{1,3}|dates)$/.test(u.searchParams.get("comp"))) ||
+              (u.searchParams.size === 1 &&
+                u.searchParams.has("get_content") &&
+                /^\d{1,9}$/.test(u.searchParams.get("get_content"))) ||
+              (u.searchParams.size === 2 &&
+                u.searchParams.has("get_group_content") &&
+                u.searchParams.has("group_number") &&
+                /^\d{1,9}$/.test(u.searchParams.get("get_group_content")) &&
+                /^\d{1,9}$/.test(u.searchParams.get("group_number")))
             )
           : [...u.searchParams].some(
               ([k, v]) =>
@@ -440,11 +450,7 @@ export async function collectVisible(
         const value = String(c.innerText || "")
           .trim()
           .slice(0, 500);
-        if (
-          /\b(?:Due on\b|Due date:|Due:|Deadline:|Ends on\b|End Date:|Available until\b|Closes on\b)/i.test(
-            value,
-          )
-        )
+        if (/\b(?:Due on\b|Due date:|Due:|Deadline:)/i.test(value))
           datedLines.push(value);
       }
     }
@@ -485,6 +491,12 @@ export async function collectVisible(
         const match = header.match(dueLabel);
         if (!match) continue;
         found.add(match[1].trim() + ": " + match[2].trim());
+        if (entry.href && label.test(value))
+          cards.push({
+            title: match[1].trim(),
+            due: match[2].trim(),
+            available: true,
+          });
         break;
       }
     }
@@ -517,7 +529,7 @@ export async function collectVisible(
       // Require an explicit labelled due date in a compact card, not arbitrary page text.
       const s = text(e, 600);
       const due = s.match(
-        /\b(?:Due(?: date)?(?: on)?|Deadline|Closes?(?: on)?|Available until|End date)\s*[:–-]?\s*((?:(?:Mon(?:day)?|Tue(?:sday)?|Wed(?:nesday)?|Thu(?:rsday)?|Fri(?:day)?|Sat(?:urday)?|Sun(?:day)?),?\s+)?(?:[A-Za-z]{3,9}\.?\s+\d{1,2}(?:,?\s+20\d{2})?|\d{1,2}(?:st|nd|rd|th)?\s+[A-Za-z]{3,9}\.?(?:,?\s+20\d{2})?|20\d{2}[-/]\d{1,2}[-/]\d{1,2})(?:\s+(?:at\s+)?\d{1,2}:\d{2}\s*(?:AM|PM)?)?)/i,
+        /\b(?:Due(?: date)?(?: on)?|Deadline)\s*[:–-]?\s*((?:(?:Mon(?:day)?|Tue(?:sday)?|Wed(?:nesday)?|Thu(?:rsday)?|Fri(?:day)?|Sat(?:urday)?|Sun(?:day)?),?\s+)?(?:[A-Za-z]{3,9}\.?\s+\d{1,2}(?:,?\s+20\d{2})?|\d{1,2}(?:st|nd|rd|th)?\s+[A-Za-z]{3,9}\.?(?:,?\s+20\d{2})?|20\d{2}[-/]\d{1,2}[-/]\d{1,2})(?:\s+(?:at\s+)?\d{1,2}:\d{2}\s*(?:AM|PM)?)?)/i,
       );
       if (!due) continue;
       const release = s.match(
@@ -534,7 +546,149 @@ export async function collectVisible(
   const materials = [];
   if (source === "Avenue" && /\/d2l\/le\/(?:content|lessons)\//.test(path)) {
     const owner = path.match(/^\/d2l\/le\/(?:content|lessons)\/(\d+)\b/)?.[1];
-    const links = all("a[href]");
+    let panel = null;
+    let completeContent = false;
+    const indexLinks = new Map();
+    const classic = /\/d2l\/le\/content\//.test(path);
+    const controls = () =>
+      all(
+        'button,[role="button"],[role="tab"],d2l-tab,d2l-button,a[href]',
+      ).filter((e) => {
+        if (!e.href) return true;
+        try {
+          const u = new URL(e.href, location.href);
+          return (
+            u.origin === location.origin &&
+            u.pathname.toLowerCase() === path &&
+            u.search === location.search
+          );
+        } catch {
+          return false;
+        }
+      });
+    const toc = controls().find((e) =>
+      /^Table of Contents$/i.test(text(e, 80)),
+    );
+    const pause = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+    const topicKey = (a) => {
+      try {
+        const u = new URL(a.href, location.href);
+        const m = u.pathname.match(
+          /^\/d2l\/le\/(?:content\/(\d+)\/viewContent\/(\d+)\/View|lessons\/(\d+)\/topics\/(\d+))\/?$/i,
+        );
+        return m &&
+          u.origin === location.origin &&
+          (m[1] || m[3]) === owner &&
+          visible(a)
+          ? m[2] || m[4]
+          : "";
+      } catch {
+        return "";
+      }
+    };
+    const topics = (root) =>
+      [
+        ...new Set(
+          [...root.querySelectorAll("a[href]")].map(topicKey).filter(Boolean),
+        ),
+      ]
+        .sort()
+        .join(",");
+    const selected = () =>
+      toc?.getAttribute?.("aria-selected") === "true" ||
+      toc?.getAttribute?.("aria-current") === "true";
+    function targetPanel() {
+      if (!toc || !selected()) return null;
+      return (
+        all('[role="tabpanel"],[aria-labelledby]').find(
+          (e) =>
+            (toc.id &&
+              e
+                .getAttribute?.("aria-labelledby")
+                ?.split(/\s+/)
+                .includes(toc.id)) ||
+            (toc.getAttribute?.("aria-controls") &&
+              e.id === toc.getAttribute("aria-controls") &&
+              /^Table of Contents$/i.test(
+                text(e.querySelector?.("h1,h2,h3"), 80),
+              )),
+        ) || null
+      );
+    }
+    async function settle(previous = null) {
+      let last = "",
+        stable = 0;
+      for (let n = 0; n < 25; n++) {
+        roots = shadowRoots();
+        const target = targetPanel();
+        const signature = target ? topics(target) : "";
+        if (
+          target &&
+          signature &&
+          signature !== previous &&
+          signature === last &&
+          !target.querySelector?.('[aria-busy="true"],[role="progressbar"]')
+        ) {
+          if (++stable >= 2) return target;
+        } else stable = 0;
+        last = signature;
+        await pause(80);
+      }
+      return null;
+    }
+    if (classic && toc && expandMenu) {
+      if (!selected()) toc.click();
+      panel = await settle();
+      if (panel) {
+        for (let clicks = 0; clicks < 30; clicks++) {
+          for (const link of panel.querySelectorAll("a[href]")) {
+            const id = topicKey(link);
+            if (id && !indexLinks.has(id)) {
+              const href = safeHref(link),
+                title = text(link, 160);
+              if (
+                href &&
+                title &&
+                !/\b(?:submit|start attempt|take quiz)\b/i.test(title)
+              )
+                indexLinks.set(id, { href, title });
+            }
+          }
+          const more = [
+            ...panel.querySelectorAll('button,[role="button"],d2l-button'),
+          ].find(
+            (e) =>
+              visible(e) &&
+              /^Load More$/i.test(text(e, 80)) &&
+              !e.disabled &&
+              e.getAttribute?.("aria-disabled") !== "true",
+          );
+          if (!more) {
+            completeContent = true;
+            break;
+          }
+          const before = topics(panel);
+          more.click();
+          const next = await settle(before);
+          if (!next) break;
+          const newIds = [...next.querySelectorAll("a[href]")]
+            .map(topicKey)
+            .filter(Boolean);
+          if (!newIds.some((id) => !indexLinks.has(id))) break;
+          panel = next;
+        }
+      }
+    }
+    if (!completeContent)
+      coverageReasons.push(
+        classic
+          ? "full content index not verified"
+          : "modern lessons index not verified",
+      );
+    const links = panel
+      ? [...panel.querySelectorAll("a[href]")].filter(visible)
+      : all("a[href]");
+    materials.push(...indexLinks.values());
     // Modern Lessons renders the visible topic tree in a same-origin iframe.
     // Read only its ordinary topic links, not embedded documents or assessments.
     if (owner && /^\/d2l\/le\/lessons\/\d+(?:\/units\/\d+)?\/?$/.test(path)) {
@@ -564,21 +718,68 @@ export async function collectVisible(
         /^\/d2l\/le\/(?:content\/(\d+)\/viewContent\/\d+\/View|lessons\/(\d+)\/topics\/\d+)\/?$/i,
       );
       if (topic && (topic[1] || topic[2]) === owner)
-        materials.push({ title: name, href: url });
+        if (!materials.some((m) => m.href === url))
+          materials.push({ title: name, href: url });
     }
   }
   if (source === "ChildsMath" && pageKind === "dates") {
+    // Expand only the explicitly labelled read-only menu control on an owned
+    // temporary tab. A group item's href is a material destination, not a
+    // navigation target. Never follow it during collection.
+    const group = all(
+      'button[aria-expanded],[role="button"][aria-expanded],a[aria-expanded]',
+    ).find(
+      (e) =>
+        /^Sample Tests$/i.test(text(e, 80)) &&
+        (!e.href ||
+          (new URL(e.href, location.href).pathname === location.pathname &&
+            new URL(e.href, location.href).search === location.search)),
+    );
+    const groupId = group?.getAttribute?.("aria-controls");
+    if (group?.getAttribute?.("aria-expanded") === "false") {
+      if (expandMenu) {
+        group.click();
+        for (let i = 0; i < 20; i++) {
+          await new Promise((resolve) => setTimeout(resolve, 80));
+          roots = shadowRoots();
+          if (
+            group.getAttribute("aria-expanded") === "true" &&
+            (!groupId ||
+              all("[id]").some(
+                (e) => e.id === groupId && e.querySelector?.("a[href]"),
+              ))
+          )
+            break;
+        }
+      }
+      if (group.getAttribute("aria-expanded") !== "true")
+        coverageReasons.push("sample group not expanded");
+    }
     const materialLabel =
       /^(?:course outline|syllabus|lecture schedule|lecture notes|course materials?|(?:\d+(?:st|nd|rd|th) edition )?suggested problems|how to study|late policy|msaf faq|instructor office hours|ta information page|sample tests)$/i;
     const folder = path.slice(0, path.lastIndexOf("/") + 1);
     for (const a of cap(all("a[href]"), 10000, "course link cap")) {
       const title = text(a, 160),
         href = safeHref(a);
-      if (!href || !materialLabel.test(title)) continue;
+      if (
+        !href ||
+        !(
+          materialLabel.test(title) ||
+          /^sample (?:test|exam|midterm)(?:\s+[#\d]+)?$/i.test(title) ||
+          (groupId &&
+            all("[id]").some((e) => e.id === groupId && e.contains?.(a)) &&
+            /^(?:test [#\d]+|remaining material|sample exam)$/i.test(title))
+        )
+      )
+        continue;
       const u = new URL(href);
       if (
         u.pathname.toLowerCase() !== folder + "announce.php" ||
-        !u.searchParams.has("comp")
+        !(
+          u.searchParams.has("comp") ||
+          u.searchParams.has("get_group_content") ||
+          u.searchParams.has("get_content")
+        )
       )
         continue;
       materials.push({ title, href });
@@ -687,6 +888,20 @@ export async function collectVisible(
           dateList: info,
         });
     }
+  if (
+    source === "Avenue" &&
+    document.body &&
+    pageKind === "dates" &&
+    !datedLines.length &&
+    !cards.length &&
+    !tables.some((t) => t.rows.length) &&
+    !/no (?:assignments|quizzes|items|results|records)(?: (?:to display|found|available))?|nothing to display/i.test(
+      text(document.body, 8000),
+    )
+  )
+    coverageReasons.push("empty assessment listing not verified");
+  if (all('[aria-busy="true"],[role="progressbar"]').length)
+    coverageReasons.push("page still loading");
   return {
     status: "visible",
     pageKind,

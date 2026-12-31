@@ -110,6 +110,7 @@ export function parseDate(input, cfg, confirmed = false, release = false) {
     .filter((d) => d && (release || d >= cfg.start) && d <= cfg.finish);
   if (candidates.length !== 1) return null;
   const clock = parseTime(s);
+  if (/\b\d{1,2}:\d{2}\b/.test(s) && !clock) return null;
   return { date: candidates[0], time: clock || "" };
 }
 function parseTime(s) {
@@ -347,6 +348,7 @@ function mosaic(table, cfg, context, confirmed) {
       }),
     );
   });
+  const ordinals = new Map();
   for (const row of expanded) {
     const c =
       course(cell(row, ci) || row.map((x) => x.text).join(" "), cfg) || context;
@@ -379,7 +381,10 @@ function mosaic(table, cfg, context, confirmed) {
       (/^[CLT]\d/i.test(section) ? " " + section : "")
     ).slice(0, 160);
     const room = cell(row, ri).slice(0, 100);
-    const id = stableId(c, "Class", title + " " + a + " " + b);
+    const pattern = title + "|" + [...days].sort().join(",");
+    const ordinal = (ordinals.get(pattern) || 0) + 1;
+    ordinals.set(pattern, ordinal);
+    const id = stableId(c, "Class", pattern + "|" + ordinal);
     for (
       let stamp = Math.max(Date.parse(from.date), Date.parse(cfg.start));
       stamp <= Math.min(Date.parse(to.date), Date.parse(cfg.finish));
@@ -387,11 +392,14 @@ function mosaic(table, cfg, context, confirmed) {
     ) {
       const date = new Date(stamp);
       if (days.size && !days.has(date.getUTCDay())) continue;
+      if (cfg.nonTeachingDates?.includes(date.toISOString().slice(0, 10)))
+        continue;
       out.push({
         course: c,
         title,
         type: "Class",
         sourceId: id,
+        schedulePattern: from.date !== to.date || undefined,
         date: date.toISOString().slice(0, 10),
         time: a,
         end: b,
@@ -524,15 +532,13 @@ export function parsePage(page, cfg, source) {
     ]);
     const ci = field(h, [/^course(?: code| name)?$/i, /^subject$/i]);
     const dueColumn = field(h, [
-      /^(due(?: date)?|deadline(?: date)?|submission date)( (?:and|&) time)?$/i,
+      /^(due(?: date)?|deadline(?: date)?)( (?:and|&) time)?$/i,
     ]);
-    const di =
-      dueColumn >= 0
-        ? dueColumn
-        : field(h, [
-            /^(closes?(?: date)?|end date|available until)( (?:and|&) time)?$/i,
-          ]);
-    const ti = field(h, [/^(?:due|deadline|end|closing|submission) time$/i]);
+    const di = dueColumn;
+    const ciClose = field(h, [
+      /^(closes?(?: date)?|end date|available until)( (?:and|&) time)?$/i,
+    ]);
+    const ti = field(h, [/^(?:due|deadline) time$/i]);
     const ai = field(h, [
       /^(assigned|release|open|opens|start|available|available from|posted)( date|s)?$/i,
     ]);
@@ -571,6 +577,10 @@ export function parsePage(page, cfg, source) {
         date: due.date,
         time: due.time,
         assigned: release?.date,
+        closingDate:
+          ciClose >= 0
+            ? parseDate(cell(row, ciClose), cfg, confirmed === true)?.date
+            : undefined,
         url: safeLink(row[ni]?.href, source),
       });
     }
@@ -583,14 +593,23 @@ export function parsePage(page, cfg, source) {
     const m =
       source === "Avenue"
         ? line.match(
-            /^([\s\S]{1,160}?)\s+(?:Due on|Due date:|Due:|Deadline:|Ends on|End Date:|Available until|Closes on)\s*([^\r\n]+)(?:[\r\n][\s\S]*)?$/i,
+            /^([\s\S]{1,160}?)\s+(?:Due on|Due date:|Due:|Deadline:)\s*([^\r\n]+)(?:[\r\n][\s\S]*)?$/i,
           )
         : source === "ChildsMath"
           ? line.match(
               /^((?:Assignment|Test|Quiz|Midterm|Final(?: Exam)?|Matlab Lab|Lab)\s*(?:#?\d+)?)\s*:\s*([\s\S]+)$/i,
             )
           : null;
-    if (m) lineCards.push({ title: m[1].trim(), due: m[2].trim() });
+    if (m)
+      lineCards.push({
+        title: m[1].trim(),
+        due: m[2]
+          .trim()
+          .split(/\b(?:Closes?|Available until|End Date)\s*[:–-]?/i)[0],
+        closing: line.match(
+          /\b(?:Closes?(?: on)?|Available until|End Date)\s*[:–-]?\s*([^\r\n]+)/i,
+        )?.[1],
+      });
   }
   // Modern list/cards: require a visible, explicitly labelled Due date. Never infer a deadline from a release.
   if (source !== "Mosaic")
@@ -617,6 +636,13 @@ export function parsePage(page, cfg, source) {
         time: due.time,
         assigned:
           release && release.date <= due.date ? release.date : undefined,
+        available: card.available === true || undefined,
+        closingDate: card.closing
+          ? parseDate(card.closing, cfg, confirmed === true)?.date
+          : undefined,
+        closingTime: card.closing
+          ? parseDate(card.closing, cfg, confirmed === true)?.time
+          : undefined,
         url: safeLink(card.href, source),
       });
     }
@@ -641,5 +667,25 @@ export function parsePage(page, cfg, source) {
         url,
       });
     }
-  return out;
+  const unique = new Map();
+  for (const row of out) {
+    const id = JSON.stringify([
+      row.course,
+      row.type,
+      row.sourceId,
+      row.date,
+      row.time,
+      row.end,
+      row.url,
+      row.room,
+    ]);
+    const old = unique.get(id);
+    unique.set(id, {
+      ...old,
+      ...row,
+      ...(old?.available || row.available ? { available: true } : {}),
+      ...(old?.assigned && !row.assigned ? { assigned: old.assigned } : {}),
+    });
+  }
+  return [...unique.values()];
 }

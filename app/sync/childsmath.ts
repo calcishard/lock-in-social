@@ -1,3 +1,4 @@
+import { validPortalQuery } from "@/extension/portal-link";
 import { validTermDate, type Data, type Item } from "@/app/model";
 import type { CourseRecord } from "@/app/sync/imports";
 import { findCourse, normalize, parseLines } from "@/app/sync/imports";
@@ -49,12 +50,15 @@ function materialURL(input: string) {
     u.port ||
     /login|logout|auth|session|token|submit/i.test(u.pathname) ||
     u.hash ||
-    [...u.searchParams].some(([key, v]) => {
-      return (
-        !/^((assign|id|ou|srcou|week|file|module|page))$/i.test(key) ||
-        !/^\d{1,9}$/.test(v)
-      );
-    })
+    (["www.childsmath.ca", "childsmath.ca"].includes(u.hostname) &&
+    /\/announce\.php$/i.test(u.pathname)
+      ? !validPortalQuery(u, "ChildsMath")
+      : [...u.searchParams].some(([key, v]) => {
+          return (
+            !/^((assign|id|ou|srcou|week|file|module|page))$/i.test(key) ||
+            !/^\d{1,9}$/.test(v)
+          );
+        }))
   )
     throw Error("Use a stable course link.");
   return u.href;
@@ -100,6 +104,9 @@ function row(x: CourseRecord, allowed: string[], data: Data) {
       date: x.date,
       time: x.time,
       assigned: x.assigned,
+      available: x.available,
+      closingDate: x.closingDate,
+      closingTime: x.closingTime,
       weight: x.weight,
       url,
       notes: typeof x.notes === "string" ? x.notes.slice(0, 500) : "",

@@ -1,3 +1,4 @@
+import { releaseDay } from "./release";
 import { ExternalLink } from "lucide-react";
 import type { Item } from "@/app/model";
 import { clock, duration, fmt } from "@/app/dates";
@@ -44,6 +45,7 @@ export function TaskRow({
 }) {
   const assignment = item.type === "Assignment";
   const finished = item.status === "Completed" || item.status === "Reviewed";
+  const available = !!releaseDay(item) && releaseDay(item) <= today;
   const start = assignment && item.status === "Not started";
   const date = item.date
     ? fmt(item.date) + (item.time ? " " + clock(item.time) : "")
@@ -52,13 +54,16 @@ export function TaskRow({
     ? item.status
     : assignment
       ? start
-        ? "Start"
+        ? available
+          ? "Start"
+          : "View"
         : "Complete"
       : minutes > 0 && selectedDay === today
         ? "Log time"
         : "Exam plan";
   function act() {
     if (finished) open(item);
+    else if (assignment && start && !available) open(item);
     else if (assignment)
       replace({ ...item, status: start ? "Started" : "Completed" });
     else if (minutes > 0 && selectedDay === today) review(item, minutes);
@@ -70,12 +75,13 @@ export function TaskRow({
         <CourseIcon c={item.c} />
         <span className="taskDetails">
           <strong>
-            {start ? "Start " : ""}
+            {start && available ? "Start " : ""}
             {item.title}
           </strong>
           <small>
             {course} · {assignment ? "Due " : item.type + " · "}
             {date}
+            {assignment && !releaseDay(item) ? " · Release unknown" : ""}
             {!assignment && minutes > 0 ? " · Review " + duration(minutes) : ""}
           </small>
         </span>

@@ -43,6 +43,7 @@ export async function GET(req: Request) {
     semesterId: config.data.semesterId,
     syncConfigVersion: config.data.syncConfigVersion,
     portalTerm: config.data.portalTerm,
+    nonTeachingDates: config.data.nonTeachingDates || [],
     portalStart: portalStart(config.data),
     sources: Object.fromEntries(
       Object.entries(config.data.companionSources || {}).map(

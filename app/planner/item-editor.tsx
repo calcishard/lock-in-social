@@ -1,3 +1,4 @@
+import { releaseDay } from "./release";
 import { automaticReview, reviewStart, reviewDays } from "./study-plan";
 import { add, fmt } from "@/app/dates";
 import {
@@ -74,14 +75,14 @@ export function ItemEditor({
       {label}
       <input
         type={type}
-        value={i[k]}
+        value={k === "assigned" && !releaseDay(i) ? "" : i[k]}
         required={required}
         placeholder={placeholder}
         min={
           type === "number"
             ? 0
             : k === "date" && assignment
-              ? i.assigned
+              ? releaseDay(i) || undefined
               : undefined
         }
         max={
@@ -92,7 +93,12 @@ export function ItemEditor({
           type === "url" ? "https?://.+" : k === "title" ? ".*\\S.*" : undefined
         }
         maxLength={k === "title" ? 160 : 1600}
-        onChange={(e) => patch({ [k]: e.target.value })}
+        onChange={(e) =>
+          patch({
+            [k]: e.target.value,
+            ...(k === "assigned" ? { releaseOrigin: "manual" as const } : {}),
+          })
+        }
       />
     </label>
   );
@@ -154,7 +160,7 @@ export function ItemEditor({
         )}
         {assignment && (
           <div className="pair">
-            {field("Assigned on", "assigned", "date", true)}
+            {field("Release date (if known)", "assigned", "date")}
             {field("Due date", "date", "date")}
           </div>
         )}

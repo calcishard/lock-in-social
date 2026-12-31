@@ -4,7 +4,34 @@ import { isWork, type Data, type Item } from "@/app/model";
 export const clean = (s: string) =>
   s.toLowerCase().replace(/[^\p{L}\p{N}]/gu, "");
 export const changeKey = (i: Item) =>
-  JSON.stringify([i.providerRecordId || i.external, i.date, i.time, i.end]);
+  JSON.stringify([
+    i.providerRecordId || i.external,
+    i.date,
+    i.time,
+    i.end,
+    ...(i.calendarOccurrence ? [i.title, i.room] : []),
+  ]);
+export function releaseFields(old: Item, incoming: Item): Partial<Item> {
+  const confirmed = incoming.releaseOrigin === "portal" || !!incoming.sourceKey;
+  return {
+    ...(old.releaseOrigin !== "manual" && confirmed
+      ? {
+          assigned: incoming.assigned,
+          releaseOrigin: "portal",
+          sourceKey: incoming.sourceKey,
+        }
+      : {}),
+    ...(incoming.firstSeen
+      ? { firstSeen: old.firstSeen || incoming.firstSeen }
+      : {}),
+    ...(incoming.availableSince
+      ? { availableSince: old.availableSince || incoming.availableSince }
+      : {}),
+    ...(incoming.closingDate
+      ? { closingDate: incoming.closingDate, closingTime: incoming.closingTime }
+      : {}),
+  };
+}
 export function merge(
   data: Data,
   input: Item[],
@@ -52,9 +79,30 @@ export function merge(
       continue;
     const title = clean(i.title);
     const candidates = bucket(i);
+    const calendarLegacy = i.calendarOccurrence
+      ? candidates.filter((position) => {
+          const old = items[position];
+          return (
+            !old.calendarOccurrence &&
+            old.source === i.source &&
+            old.group === i.group &&
+            (old.external ===
+              i.source + "|" + i.group + i.calendarOccurrence!.slice(0, 10) ||
+              old.external === i.source + "|" + i.group) &&
+            old.time === i.time
+          );
+        })
+      : [];
     const index =
+      (i.calendarOccurrence
+        ? candidates.find((position) => items[position].external === i.external)
+        : undefined) ??
+      (calendarLegacy && calendarLegacy.length === 1
+        ? calendarLegacy[0]
+        : undefined) ??
       candidates.find((position) => {
         const old = items[position];
+        if (i.calendarOccurrence) return false;
         if (i.providerRecordId)
           return (
             old.providerRecordId === i.providerRecordId ||
@@ -75,7 +123,8 @@ export function merge(
         return i.type === "Class"
           ? old.date === i.date && (old.time === i.time || sameTitle)
           : sameTitle;
-      }) ?? -1;
+      }) ??
+      -1;
     if (index < 0) {
       if (!force && i.external && skipped.has(i.external)) continue;
       candidates.push(items.length);
@@ -88,7 +137,9 @@ export function merge(
     const changed =
       (i.date && old.date && i.date !== old.date) ||
       ((i.time || i.external === old.external) && i.time !== old.time) ||
-      (i.end && i.end !== old.end);
+      (i.end && i.end !== old.end) ||
+      (!!i.calendarOccurrence &&
+        (i.room !== old.room || i.title !== old.title));
     const prev = conflicts.findIndex(
       (q) =>
         q.oldId === old.id &&
@@ -103,20 +154,26 @@ export function merge(
       }
     };
     const identity =
-      i.providerRecordId && !old.providerRecordId
+      i.calendarOccurrence && !old.calendarOccurrence
         ? {
-            providerRecordId: i.providerRecordId,
-            providerConfidence: i.providerConfidence,
-            providerAliases: [
-              ...new Set([
-                ...(old.providerAliases || []),
-                ...(old.external ? [old.external] : []),
-              ]),
-            ],
+            calendarOccurrence: i.calendarOccurrence,
+            external: i.external,
+            group: i.group,
           }
-        : {};
+        : i.providerRecordId && !old.providerRecordId
+          ? {
+              providerRecordId: i.providerRecordId,
+              providerConfidence: i.providerConfidence,
+              providerAliases: [
+                ...new Set([
+                  ...(old.providerAliases || []),
+                  ...(old.external ? [old.external] : []),
+                ]),
+              ],
+            }
+          : {};
     if (old.status === "Attended" || old.status === "Completed") {
-      if (identity.providerRecordId) {
+      if (identity.providerRecordId || identity.calendarOccurrence) {
         items[index] = { ...old, ...identity };
         updated++;
       }
@@ -124,8 +181,18 @@ export function merge(
       continue;
     }
     if (changed && i.date) {
-      if (identity.providerRecordId) {
-        items[index] = { ...old, ...identity };
+      const next = {
+        ...old,
+        ...identity,
+        ...(i.availableSince
+          ? { availableSince: old.availableSince || i.availableSince }
+          : {}),
+        ...(i.firstSeen ? { firstSeen: old.firstSeen || i.firstSeen } : {}),
+      };
+      if (
+        (Object.keys(next) as (keyof Item)[]).some((k) => next[k] !== old[k])
+      ) {
+        items[index] = next;
         updated++;
       }
       if (
@@ -161,7 +228,20 @@ export function merge(
     const next = {
       ...old,
       ...identity,
-      ...(sameChild || i.providerRecordId ? { title: i.title } : {}),
+      ...(i.providerAliases &&
+      i.providerAliases.some((a) => !old.providerAliases?.includes(a))
+        ? {
+            providerAliases: [
+              ...new Set([
+                ...(old.providerAliases || []),
+                ...i.providerAliases,
+              ]),
+            ],
+          }
+        : {}),
+      ...(sameChild || i.providerRecordId || i.calendarOccurrence
+        ? { title: i.title }
+        : {}),
       ...(i.source === "ChildsMath" && !old.source ? { source: i.source } : {}),
       date: i.date || old.date,
       time:
@@ -177,7 +257,11 @@ export function merge(
       external: i.providerRecordId
         ? old.external || i.external
         : i.external || old.external,
-      assigned: i.sourceKey ? i.assigned : old.assigned,
+      ...releaseFields(old, i),
+      ...(i.calendarOccurrence
+        ? { calendarOccurrence: i.calendarOccurrence, group: i.group }
+        : {}),
+      ...(i.schedulePattern ? { schedulePattern: true } : {}),
     };
     if ((Object.keys(next) as (keyof Item)[]).some((k) => next[k] !== old[k])) {
       titles[index] = clean(next.title);

@@ -1,3 +1,4 @@
+import { releaseDay } from "./release";
 import { add } from "@/app/dates";
 import type { Data, Item } from "@/app/model";
 
@@ -34,7 +35,7 @@ export function stats(data: Data, today: string) {
       activity[i.date] = (activity[i.date] || 0) + 1;
       xp += 15;
     }
-    if (i.type === "Assignment" && i.assigned <= today)
+    if (i.type === "Assignment" && (!releaseDay(i) || releaseDay(i) <= today))
       xp += i.status === "Completed" ? 25 : i.status === "Started" ? 5 : 0;
   }
   let streak = 0;

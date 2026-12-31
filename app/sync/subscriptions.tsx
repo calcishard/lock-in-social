@@ -31,6 +31,7 @@ export function Feeds({ read }: { read: () => void }) {
               added: number;
               updated: number;
               held: number;
+              cancelled?: number;
             };
           }
       >("feeds", {
@@ -51,7 +52,9 @@ export function Feeds({ read }: { read: () => void }) {
             out.result.updated +
             " updated · " +
             out.result.held +
-            " changes held for review.",
+            " changes held for review · " +
+            (out.result.cancelled || 0) +
+            " explicit future cancellations removed.",
         );
         input("");
         read();
@@ -73,7 +76,8 @@ export function Feeds({ read }: { read: () => void }) {
         If available, connect a private Avenue calendar feed or a dedicated
         Mosaic timetable calendar published from Outlook. Use a subscription
         link, never a password. Only events identifying a supported course are
-        matched. Check cancellations separately.
+        matched. Explicit cancellations are reconciled; absent events are not
+        treated as cancellations. Confirm timetable breaks and room changes.
       </p>
       {list.map((x) => (
         <div className="entry full" key={x.source}>

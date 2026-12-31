@@ -58,7 +58,24 @@ function render(state) {
       button.textContent = "Open";
       button.setAttribute("aria-label", "Open " + source);
       button.onclick = () => send({ type: "open", source });
-      row.append(title, status, button, summary);
+      const label = document.createElement("label");
+      const enabled = document.createElement("input");
+      enabled.type = "checkbox";
+      enabled.checked = state.enabledSources?.[source] !== false;
+      enabled.disabled = !!state.running;
+      enabled.setAttribute("aria-label", "Enable " + source + " sync");
+      enabled.onchange = () =>
+        send({
+          type: "settings",
+          automatic: $("automatic").checked,
+          follow: $("follow").checked,
+          enabledSources: {
+            ...state.enabledSources,
+            [source]: enabled.checked,
+          },
+        });
+      label.append(enabled, document.createTextNode(" Sync enabled"));
+      row.append(title, status, button, summary, label);
       if (result.detail) {
         const details = document.createElement("details");
         details.dataset.source = source;

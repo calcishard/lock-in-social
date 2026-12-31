@@ -204,6 +204,16 @@ function Review({
                           ? " · " + i.date + " " + clock(i.time || "")
                           : ""}
                         {i.room ? " · " + i.room : ""}
+                        {i.portal === "ChildsMath" &&
+                        i.url?.includes("/announce.php")
+                          ? " · Select the correct course and term in ChildsMath first"
+                          : ""}
+                        {i.type === "Assignment" && !i.assigned && !i.available
+                          ? " · Release unknown"
+                          : ""}
+                        {i.schedulePattern
+                          ? " · Weekly pattern; verify breaks"
+                          : ""}
                       </small>
                     </span>
                   </label>

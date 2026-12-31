@@ -1,5 +1,5 @@
 import { courseCandidates } from "@/extension/course-code";
-import { localTime, todayISO } from "@/app/dates";
+import { todayISO } from "@/app/dates";
 import {
   isWork,
   newItem,
@@ -28,7 +28,7 @@ export function findCourse(s: string, courses: string[], fallback = -1) {
   if (found.length) return found.length === 1 ? found[0].i : -1;
   return courseCandidates(s).length ? -1 : fallback;
 }
-function classify(s: string, hasDate: boolean) {
+export function classify(s: string, hasDate: boolean) {
   return !hasDate
     ? "Requirement"
     : /mid.?term/i.test(s)
@@ -136,6 +136,8 @@ export function parseLines(
       ...newItem(type, which, today),
       id: crypto.randomUUID(),
       source,
+      assigned: "",
+      releaseOrigin: "unknown",
       title,
       time,
       date,
@@ -149,90 +151,11 @@ export function parseLines(
   return results;
 }
 
-export async function parseCalendar(
-  text: string,
-  source: string,
-  c: number,
-  data: Data,
-) {
-  const { default: ICAL } = await import("ical.js");
-  const today = todayISO(data.zone);
-  const root = new ICAL.Component(ICAL.parse(text));
-  const out: Item[] = [];
-  for (const component of root.getAllSubcomponents("vevent")) {
-    const ev = new ICAL.Event(component);
-    if (
-      ev.isRecurrenceException() ||
-      component.getFirstPropertyValue("status") === "CANCELLED"
-    )
-      continue;
-    const title = ev.summary || "Event",
-      which = findCourse(
-        title,
-        data.courses,
-        findCourse((ev.description || "").slice(0, 320), data.courses, c),
-      );
-    if (which < 0) continue;
-    if (
-      c === -2 &&
-      source !== "Mosaic" &&
-      !/due|deadline|assignment|quiz|exam|midterm|test|submit|closes/i.test(
-        title,
-      )
-    )
-      continue;
-    const asClass =
-      ["Mosaic", "Timetable"].includes(source) &&
-      !/\b(exam|test|midterm|quiz|assignment|due)\b/i.test(title);
-    const iter = ev.iterator();
-    const format = (t: typeof ev.startDate) => {
-      const utc = !t.isDate && (t.zone?.tzid === "UTC" || t.zone?.component);
-      const js = t.toJSDate();
-      const date = utc ? todayISO(data.zone, js) : t.toString().slice(0, 10);
-      return {
-        date,
-        time: t.isDate
-          ? ""
-          : utc
-            ? localTime(data.zone, js)
-            : t.toString().slice(11, 16),
-      };
-    };
-    for (let n = 0; n < 500; n++) {
-      const at = iter.next();
-      if (!at) break;
-      const instance = ev.getOccurrenceDetails(at);
-      const { date, time } = format(instance.startDate),
-        end = format(instance.endDate).time;
-      if (date > data.finish) break;
-      if (date < data.start || (asClass && (!time || !end || end <= time)))
-        continue;
-      const type = asClass ? "Class" : classify(title, true);
-      out.push({
-        ...newItem(type, which, today),
-        id: crypto.randomUUID(),
-        title,
-        type,
-        source,
-        date,
-        time,
-        end,
-        room: ev.location || "",
-        group: ev.uid,
-        external: ev.uid
-          ? source + "|" + ev.uid + (ev.isRecurring() ? date : "")
-          : undefined,
-        url: String(component.getFirstPropertyValue("url") || "").replace(
-          /^(?!https?:\/\/).*/i,
-          "",
-        ),
-        notes: (ev.description || "").slice(0, 500),
-      });
-      if (out.length >= 450) return out;
-    }
-  }
-  return out;
-}
+export {
+  parseCalendar,
+  parseCalendarResult,
+  reconcileCalendar,
+} from "./calendar";
 
 export async function extractFile(file: File) {
   if (file.size > 15000000) throw Error("Choose a file under 15 MB.");
@@ -267,6 +190,10 @@ export type CourseRecord = {
   date?: string;
   time?: string;
   assigned?: string;
+  available?: boolean;
+  closingDate?: string;
+  closingTime?: string;
+  schedulePattern?: boolean;
   end?: string;
   room?: string;
   url?: string;
@@ -296,15 +223,16 @@ export function normalize(x: CourseRecord, data: Data) {
   if ((d || isWork(type) || type === "Class") && !validTermDate(d, data))
     throw Error("Provide a confirmed date within your term.");
   if (
-    [x.time, x.end].some((v) => v && !/^([01]\d|2[0-3]):[0-5]\d$/.test(v)) ||
+    [x.time, x.end, x.closingTime].some(
+      (v) => v && !/^([01]\d|2[0-3]):[0-5]\d$/.test(v),
+    ) ||
     (type === "Class" && (!x.time || !x.end || x.time >= x.end))
   )
     throw Error("Check time range.");
   if (x.url && !/^https?:\/\//i.test(x.url)) throw Error("Invalid URL");
   if (x.assigned && (!validDate(x.assigned) || (d && x.assigned > d)))
     throw Error("Invalid release date");
-  const assigned =
-    x.assigned && validDate(x.assigned) ? x.assigned : todayISO(data.zone);
+  const assigned = x.assigned && validDate(x.assigned) ? x.assigned : "";
   return {
     ...newItem(type, c, todayISO(data.zone)),
     id: crypto.randomUUID(),
@@ -314,6 +242,13 @@ export function normalize(x: CourseRecord, data: Data) {
     date: d,
     assigned,
     sourceKey: x.assigned || "",
+    releaseOrigin: x.assigned ? "portal" : "unknown",
+    firstSeen: todayISO(data.zone),
+    ...(x.available === true ? { availableSince: todayISO(data.zone) } : {}),
+    ...(x.closingDate && validDate(x.closingDate)
+      ? { closingDate: x.closingDate, closingTime: x.closingTime || "" }
+      : {}),
+    ...(x.schedulePattern === true ? { schedulePattern: true } : {}),
     time: x.time || "",
     end: x.end || "",
     room: x.room || "",

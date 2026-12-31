@@ -46,7 +46,10 @@ export function removeItems(data: Data, ids: string[]): Data {
         ...(data.blockedItems || []),
         ...items
           .filter((i) => i.imported || i.external)
-          .map((i) => itemKey(data.courses[i.c], i)),
+          .flatMap((i) => [
+            itemKey(data.courses[i.c], i),
+            ...(i.providerAliases || []).filter((a) => a.startsWith("[")),
+          ]),
       ]),
     ],
   };

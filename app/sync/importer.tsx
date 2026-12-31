@@ -1,7 +1,13 @@
-import { clock } from "@/app/dates";
+import { clock, todayISO } from "@/app/dates";
 import { type Data, type Item } from "@/app/model";
 import { parseImportantDates } from "@/app/sync/childsmath";
-import { extractFile, parseCalendar, parseLines } from "@/app/sync/imports";
+import {
+  extractFile,
+  parseCalendarResult,
+  reconcileCalendar,
+  parseLines,
+} from "@/app/sync/imports";
+import type { CalendarResult } from "./calendar";
 import { merge } from "@/app/sync/merge";
 import { recordImport } from "@/app/sync/sync-history";
 import { Upload } from "lucide-react";
@@ -19,13 +25,18 @@ export function Importer({
     [course, which] = useState(0),
     [text, set] = useState(""),
     [rows, list] = useState<Item[]>([]),
+    [calendar, setCalendar] = useState<CalendarResult | null>(null),
     [message, say] = useState(""),
     [replace, toggle] = useState(false);
   async function scan(raw: string) {
     try {
       say("Reading…");
-      const result = /BEGIN:VCALENDAR/.test(raw)
-        ? await parseCalendar(raw, source, course, data)
+      const parsedCalendar = /BEGIN:VCALENDAR/.test(raw)
+        ? await parseCalendarResult(raw, source, course, data)
+        : null;
+      setCalendar(parsedCalendar);
+      const result = parsedCalendar
+        ? parsedCalendar.items
         : source === "ChildsMath"
           ? parseImportantDates(raw, course, data)
           : parseLines(raw, source, course, data);
@@ -33,40 +44,48 @@ export function Importer({
       list(included);
       toggle(false);
       say(
-        included.length
+        included.length || parsedCalendar?.cancellations.length
           ? included.length +
-              " matches. Check the course, date and weight before importing."
+              " matches. " +
+              (parsedCalendar?.cancellations.length || 0) +
+              " explicit cancellation markers. Check before importing."
           : "No matching lines. Use dates like Jan 18 or YYYY-MM-DD and one event per line. Scanned PDFs need pasted text.",
       );
     } catch (e) {
       say("Could not read this file. Try pasting text.");
       list([]);
+      setCalendar(null);
     }
   }
   function apply() {
     const replacedCourses = new Set(
       rows.filter((x) => x.type === "Class").map((x) => x.c),
     );
-    const base = replace
-      ? {
-          ...data,
-          items: data.items.filter(
-            (i) =>
-              i.type !== "Class" ||
-              i.status === "Attended" ||
-              !i.imported ||
-              i.source !== source ||
-              !replacedCourses.has(i.c),
-          ),
-        }
-      : data;
+    const base =
+      replace && !calendar
+        ? {
+            ...data,
+            items: data.items.filter(
+              (i) =>
+                i.type !== "Class" ||
+                i.status === "Attended" ||
+                !i.imported ||
+                i.source !== source ||
+                !replacedCourses.has(i.c),
+            ),
+          }
+        : data;
     let result;
     try {
-      result = merge(
-        base,
-        rows.filter((x) => !data.excluded?.includes(x.c)),
-        true,
-      );
+      const input = rows.filter((x) => !data.excluded?.includes(x.c));
+      result = calendar
+        ? reconcileCalendar(
+            base,
+            { ...calendar, items: input },
+            source,
+            todayISO(data.zone),
+          )
+        : merge(base, input, true);
     } catch (e) {
       say((e as Error).message);
       return;
@@ -194,7 +213,7 @@ export function Importer({
         <p className="hint" role="status">
           {message}
         </p>
-        {rows.length > 0 && (
+        {(rows.length > 0 || !!calendar?.cancellations.length) && (
           <>
             <div className="results">
               {rows.map((i) => (
@@ -207,6 +226,9 @@ export function Importer({
                       {i.source === "ChildsMath" &&
                         i.sourceKey &&
                         " · Released " + i.assigned}
+                      {i.type === "Assignment" &&
+                        !i.assigned &&
+                        " · Release unknown"}
                     </small>
                   </span>
                   <button
@@ -218,7 +240,8 @@ export function Importer({
                 </div>
               ))}
             </div>
-            {["Mosaic", "Timetable"].includes(source) &&
+            {!calendar &&
+              ["Mosaic", "Timetable"].includes(source) &&
               rows.some((i) => i.type === "Class") && (
                 <label className="checkline">
                   <input

@@ -50,6 +50,9 @@ export function Timetable({
                     </strong>
                     <small>
                       {clock(i.time)} – {clock(i.end || "")} · {i.room}
+                      {i.schedulePattern
+                        ? " · Weekly pattern (verify breaks)"
+                        : ""}
                     </small>
                   </button>
                 ))

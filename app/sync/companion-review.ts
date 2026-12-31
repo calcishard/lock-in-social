@@ -110,6 +110,10 @@ export function stageCompanion(data: Data, reports: Report[]) {
             time: i.time || undefined,
             end: i.end || undefined,
             assigned: row.assigned || undefined,
+            available: row.available === true || undefined,
+            closingDate: row.closingDate,
+            closingTime: row.closingTime,
+            schedulePattern: row.schedulePattern === true || undefined,
             room: i.room || undefined,
             url: i.url || undefined,
           };
@@ -120,7 +124,13 @@ export function stageCompanion(data: Data, reports: Report[]) {
             clean.end,
           ]);
           if (rows.has(k)) duplicates++;
-          rows.set(k, clean);
+          rows.set(k, {
+            ...clean,
+            ...(rows.get(k)?.available ? { available: true } : {}),
+            ...(rows.get(k)?.assigned && !clean.assigned
+              ? { assigned: rows.get(k)?.assigned }
+              : {}),
+          });
         } catch {
           rejected++;
         }

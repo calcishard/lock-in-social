@@ -1,7 +1,6 @@
 import { todayISO } from "@/app/dates";
 import { keep, load, secret, write } from "@/app/server/store";
-import { parseCalendar } from "@/app/sync/imports";
-import { merge } from "@/app/sync/merge";
+import { parseCalendarResult, reconcileCalendar } from "@/app/sync/imports";
 import { recordImport } from "@/app/sync/sync-history";
 
 export type Feed = "Avenue" | "Mosaic";
@@ -84,7 +83,8 @@ async function runRefresh(
   const snapshot = await load(id);
   const { data } = snapshot;
   const today = todayISO(data.zone);
-  const input = (await parseCalendar(raw, source, -2, data))
+  const calendar = await parseCalendarResult(raw, source, -2, data);
+  const input = calendar.items
     .filter((x) => !data.excluded?.includes(x.c) && x.date >= today)
     .map((i) => ({
       ...i,
@@ -96,7 +96,12 @@ async function runRefresh(
   const beforeSave = await active(id);
   if (beforeSave[source]?.url !== prev?.url)
     throw Error("Subscription changed.");
-  const result = merge(data, input);
+  const result = reconcileCalendar(
+    data,
+    { ...calendar, items: input },
+    source,
+    today,
+  );
   if (result.changed) {
     if (result.added || result.updated || result.held)
       result.data = recordImport(
@@ -123,6 +128,7 @@ async function runRefresh(
     added: result.added,
     updated: result.updated,
     held: result.held,
+    cancelled: result.cancelled,
   };
 }
 

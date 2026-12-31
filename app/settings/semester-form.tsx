@@ -83,6 +83,40 @@ export function SettingsForm({
           } catch {
             return note("Choose a valid time zone.");
           }
+          const breaks = [
+            ...new Set(
+              val("nonTeachingDates")
+                .split(/[\s,]+/)
+                .filter(Boolean),
+            ),
+          ].sort();
+          if (
+            breaks.length > 100 ||
+            breaks.some(
+              (d) =>
+                !/^\d{4}-\d{2}-\d{2}$/.test(d) ||
+                !Number.isFinite(Date.parse(d)) ||
+                new Date(d).toISOString().slice(0, 10) !== d ||
+                d < start ||
+                d > end,
+            )
+          )
+            return note(
+              "Use confirmed non-teaching dates within the term (YYYY-MM-DD).",
+            );
+          const today = todayISO(val("zone"));
+          const removed = new Set(
+            data.items
+              .filter(
+                (i) =>
+                  i.schedulePattern &&
+                  i.type === "Class" &&
+                  i.date >= today &&
+                  i.status !== "Attended" &&
+                  breaks.includes(i.date),
+              )
+              .map((i) => i.id),
+          );
           const goal = Number(val("goal"));
           const times = defaultTimes(courses.length, goal).map(
             (v, j) => (data.customTimes && data.times[j]) || v,
@@ -94,6 +128,9 @@ export function SettingsForm({
             names,
             term: val("term"),
             portalTerm: portalTerm || defaultPortalTerm(start),
+            nonTeachingDates: breaks,
+            items: data.items.filter((i) => !removed.has(i.id)),
+            conflicts: data.conflicts?.filter((q) => !removed.has(q.oldId)),
             school: val("school"),
             zone: val("zone"),
             start,
@@ -128,6 +165,18 @@ export function SettingsForm({
                 <option key={t}>{t}</option>
               ))}
             </select>
+          </label>
+          <label>
+            Confirmed non-teaching dates (optional)
+            <textarea
+              name="nonTeachingDates"
+              defaultValue={(data.nonTeachingDates || []).join("\n")}
+              placeholder="YYYY-MM-DD, one per line"
+            />
+            <small>
+              Only enter verified breaks or holidays. Mosaic weekly patterns
+              skip these dates; attendance already recorded is kept.
+            </small>
           </label>
           <div className="pair">
             <label>

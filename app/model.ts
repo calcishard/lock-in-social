@@ -30,6 +30,13 @@ export type Item = {
   date: string;
   time: string;
   assigned: string;
+  releaseOrigin?: "manual" | "portal" | "unknown";
+  firstSeen?: string;
+  availableSince?: string;
+  closingDate?: string;
+  closingTime?: string;
+  calendarOccurrence?: string;
+  schedulePattern?: boolean;
   status: string;
   source: string;
   url: string;
@@ -82,6 +89,7 @@ export type Data = {
   semesterId?: string;
   syncConfigVersion?: number;
   portalTerm?: string;
+  nonTeachingDates?: string[];
   companionSources?: import("@/app/sync/companion-contract").SourceStates;
   practice?: Question[];
   attempts?: Attempt[];

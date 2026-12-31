@@ -37,6 +37,7 @@ test("ChildsMath visits information before selecting the next course", async () 
   Object.defineProperty(globalThis, "chrome", {
     configurable: true,
     value: {
+      storage: { local: { get: async () => ({}), set: async () => {} } },
       runtime: { onMessage: listener, onStartup: listener },
       alarms: { onAlarm: listener },
       tabs: {
@@ -149,6 +150,7 @@ test("Avenue scans confirmed roster course IDs even when the dropdown exposes no
   Object.defineProperty(globalThis, "chrome", {
     configurable: true,
     value: {
+      storage: { local: { get: async () => ({}), set: async () => {} } },
       tabs: {
         async create({ url }: { url: string }) {
           tabs.set(++id, url);
@@ -271,6 +273,7 @@ test("Winter roster imports classic and modern materials even when all dated lis
   Object.defineProperty(globalThis, "chrome", {
     configurable: true,
     value: {
+      storage: { local: { get: async () => ({}), set: async () => {} } },
       tabs: {
         async create({ url }: { url: string }) {
           tabs.set(
@@ -380,6 +383,7 @@ test("nine ChildsMath course listings can all be visited and interrupted scans r
   Object.defineProperty(globalThis, "chrome", {
     configurable: true,
     value: {
+      storage: { local: { get: async () => ({}), set: async () => {} } },
       tabs: {
         async create({ url }: { url: string }) {
           tabs.set(++id, url);

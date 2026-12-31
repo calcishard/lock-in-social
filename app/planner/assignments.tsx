@@ -1,3 +1,4 @@
+import { releaseDay } from "./release";
 import { TaskGroups } from "./task-groups";
 import { isWork, type Data, type Item } from "@/app/model";
 import { TaskRow } from "./task-row";
@@ -35,8 +36,11 @@ export function Assignments({
   const assignments = data.items.filter(
     (i) =>
       i.type === "Assignment" &&
-      (i.assigned === d ||
-        (d === today && i.assigned < d && i.status === "Not started")),
+      (releaseDay(i) === d ||
+        (d === today &&
+          !!releaseDay(i) &&
+          releaseDay(i) < d &&
+          i.status === "Not started")),
   );
   const released = new Set(assignments);
   const reviewMinutes = new Map(

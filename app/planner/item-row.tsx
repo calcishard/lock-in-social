@@ -24,6 +24,9 @@ export function ItemRow({
             {i.type}
             {i.weight ? " · " + i.weight + "%" : ""}
             {i.source ? " · " + i.source : ""}
+            {i.source === "ChildsMath" && i.url.includes("/announce.php")
+              ? " · Select the correct course and term in ChildsMath first"
+              : ""}
             {i.date ? " · " + fmt(i.date) + " " + clock(i.time) : ""}
             {!["Syllabus", "Material"].includes(i.type) ? " · " + i.status : ""}
           </small>

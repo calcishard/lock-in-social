@@ -110,6 +110,8 @@ export function validated(raw: CourseRecord, source: Source, data: Data): Item {
     throw Error("Unmatched course");
   if ((isWork(raw.type) || raw.type === "Class") && !raw.date)
     throw Error("No date");
+  if (raw.schedulePattern && data.nonTeachingDates?.includes(raw.date || ""))
+    throw Error("Non-teaching date");
   if (raw.date && !validTermDate(raw.date, data)) throw Error("Other term");
   if (
     raw.assigned &&
@@ -137,6 +139,10 @@ export function validated(raw: CourseRecord, source: Source, data: Data): Item {
       time: raw.time,
       end: raw.end,
       assigned: raw.assigned,
+      available: raw.available === true,
+      closingDate: raw.closingDate,
+      closingTime: raw.closingTime,
+      schedulePattern: raw.schedulePattern === true,
       room:
         typeof raw.room === "string" && raw.type === "Class"
           ? raw.room.slice(0, 100)
@@ -148,11 +154,12 @@ export function validated(raw: CourseRecord, source: Source, data: Data): Item {
   item.providerRecordId = providerIdentity(data, source, { ...raw, url });
   item.providerConfidence = identityConfidence(source, { ...raw, url });
   // Only a unique, unclaimed legacy record can adopt a provider identity.
-  const old = data.items.filter(
+  let old = data.items.filter(
     (i) =>
       i.c === c &&
       i.type === item.type &&
       (i.providerRecordId === item.providerRecordId ||
+        (i.providerAliases || []).includes(item.providerRecordId || "") ||
         (!i.providerRecordId &&
           ((i.external === item.external &&
             (!i.url || !item.url || i.url === item.url)) ||
@@ -162,8 +169,29 @@ export function validated(raw: CourseRecord, source: Source, data: Data): Item {
               (item.type !== "Class" || i.date === item.date) &&
               (!i.url || !item.url || i.url === item.url))))),
   );
+  if (!old.length && item.schedulePattern && source === "Mosaic") {
+    old = data.items.filter(
+      (i) =>
+        i.source === source &&
+        i.c === c &&
+        i.type === "Class" &&
+        !i.schedulePattern &&
+        i.title === item.title &&
+        i.date === item.date &&
+        i.time === item.time,
+    );
+  }
   if (old.length === 1) {
     item.id = old[0].id;
+    if (
+      old[0].providerRecordId &&
+      old[0].providerRecordId !== item.providerRecordId
+    ) {
+      item.providerAliases = [
+        ...new Set([...(old[0].providerAliases || []), item.providerRecordId!]),
+      ];
+      item.providerRecordId = old[0].providerRecordId;
+    }
     if (old[0].date === item.date && !item.time) item.time = old[0].time;
   }
   return item;
@@ -254,7 +282,27 @@ export function ingestCompanion(data: Data, reports: Report[]) {
           skipped++;
         } else {
           if (old) duplicates++;
-          rows.set(id, item);
+          rows.set(
+            id,
+            old
+              ? {
+                  ...item,
+                  ...(old.availableSince || item.availableSince
+                    ? {
+                        availableSince:
+                          old.availableSince || item.availableSince,
+                      }
+                    : {}),
+                  ...(old.sourceKey && !item.sourceKey
+                    ? {
+                        assigned: old.assigned,
+                        sourceKey: old.sourceKey,
+                        releaseOrigin: old.releaseOrigin,
+                      }
+                    : {}),
+                }
+              : item,
+          );
         }
       } catch {
         skipped++;

@@ -1,5 +1,11 @@
 // Present the actual sync receipt, not a connection-only success claim.
 export function portalStatus(state, source) {
+  if (state.enabledSources?.[source] === false)
+    return {
+      label: "Disabled",
+      tone: "neutral",
+      summary: "Automatic and manual sync paused for this portal.",
+    };
   // Older versions stored connection-test receipts. They are not imports.
   const result = state.results?.find(
     (r) => r.source === source && !r.diagnostic,
@@ -9,6 +15,16 @@ export function portalStatus(state, source) {
   if (!result)
     return { label: "Not checked", tone: "", summary: "", detail: "" };
   const detail = [
+    state.lastAttempt?.[source]
+      ? "Last attempted: " +
+        new Date(state.lastAttempt[source]).toLocaleString()
+      : "",
+    state.last?.[source]
+      ? "Last verified: " + new Date(state.last[source]).toLocaleString()
+      : "",
+    state.nextRetry?.[source]
+      ? "Next retry: " + new Date(state.nextRetry[source]).toLocaleString()
+      : "",
     result.at ? new Date(result.at).toLocaleString() : "",
     result.detail || "",
     result.coverage?.complete === false

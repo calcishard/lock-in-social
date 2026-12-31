@@ -49,6 +49,10 @@ const get = async () =>
     "pendingBatches",
     "scanOffsets",
     "configVersion",
+    "enabledSources",
+    "lastAttempt",
+    "nextRetry",
+    "temporaryPortalTabs",
   ]);
 const set = async (values) => chrome.storage.local.set(values);
 // Chrome alarms may disappear after a restart or extension update. Preserve
@@ -232,7 +236,7 @@ async function readTab(tab, source, expandMenu = false, semesterStart = "") {
               })
             : [],
         ),
-      6000,
+      expandMenu && source === "Avenue" ? 20000 : 6000,
     );
     const usable = results.map((r) => r.result).filter(Boolean);
     const page = usable.find(
@@ -262,7 +266,7 @@ function revisitUrl(url, source, page) {
       )
     )
       return "";
-    const title = [page.title, ...page.headings].join(" ");
+    const title = [page.title, ...(page.headings || [])].join(" ");
     if (
       source === "Avenue" &&
       !/^\/d2l\/(?:home(?:\/\d+)?\/?|le\/content\/\d+\/Home|le\/lessons\/\d+(?:\/units\/\d+)?\/?|lms\/dropbox\/(?:user\/folders_list|dropbox)\.d2l|lms\/quizzing\/(?:user\/quizzes_list|quizzing)\.d2l)$/i.test(
@@ -274,7 +278,7 @@ function revisitUrl(url, source, page) {
       source === "Mosaic" &&
       (u.hostname !== "timetabletooutlook.mcmaster.ca" ||
         u.search ||
-        !page.tables.length)
+        !page.tables?.length)
     )
       return "";
     if (
@@ -290,12 +294,45 @@ function revisitUrl(url, source, page) {
     return "";
   }
 }
+// Only tabs created by this worker are eligible for cleanup. Never reload,
+// move, or close a tab that the student opened.
+let tempUpdates = Promise.resolve();
+function trackTemp(id, url) {
+  const operation = tempUpdates.then(async () => {
+    const state = await get();
+    const tabs = { ...state.temporaryPortalTabs };
+    if (url) tabs[id] = url;
+    else delete tabs[id];
+    await set({ temporaryPortalTabs: tabs });
+  });
+  tempUpdates = operation.catch(() => {});
+  return operation;
+}
+async function openTemporary(url) {
+  const tab = await chrome.tabs.create({ url, active: false });
+  await trackTemp(tab.id, url);
+  return tab;
+}
+async function closeTemporary(id) {
+  await chrome.tabs.remove(id).catch(() => {});
+  await trackTemp(id, "");
+}
+async function recoverTemporary() {
+  const state = await get();
+  for (const [id, url] of Object.entries(state.temporaryPortalTabs || {})) {
+    const tab = await chrome.tabs.get(Number(id)).catch(() => null);
+    // If Chrome reused the id or the tab has been adopted, leave it alone.
+    if (tab && tab.active === false && tab.url === url && sourceFor(url))
+      await chrome.tabs.remove(Number(id)).catch(() => {});
+    await trackTemp(id, "");
+  }
+}
 async function revisit(urls, source, seen, deadline, cancelled) {
   const pages = [];
   for (const url of urls.slice(0, 16)) {
     if (cancelled() || Date.now() >= deadline) break;
     if (seen.has(url) || sourceFor(url) !== source) continue;
-    const created = await chrome.tabs.create({ url, active: false });
+    const created = await openTemporary(url);
     try {
       const tab = await tabComplete(created.id);
       if (sourceFor(tab?.url) !== source) {
@@ -310,7 +347,7 @@ async function revisit(urls, source, seen, deadline, cancelled) {
       if (page.status === "visible") seen.add(url);
       pages.push(page);
     } finally {
-      await chrome.tabs.remove(created.id).catch(() => {});
+      await closeTemporary(created.id);
     }
   }
   return pages;
@@ -415,10 +452,7 @@ async function followChildsMath(pages, cfg, deadline, cancelled) {
     attempted++;
     const expected = course(target.title, cfg);
     if (!expected) continue;
-    const created = await chrome.tabs.create({
-      url: target.href,
-      active: false,
-    });
+    const created = await openTemporary(target.href);
     visits++;
     try {
       let tab = await tabComplete(created.id);
@@ -433,7 +467,7 @@ async function followChildsMath(pages, cfg, deadline, cancelled) {
       ) {
         await delay(400);
         tab = await tabComplete(created.id, 2500);
-        page = await readTab(tab, "ChildsMath");
+        page = await readTab(tab, "ChildsMath", true);
       }
       const context = [page.title, ...(page.headings || [])].join(" ");
       const labelled = course(context, cfg);
@@ -442,7 +476,10 @@ async function followChildsMath(pages, cfg, deadline, cancelled) {
         page.status === "visible" &&
         page.pageKind === "course" &&
         tab?.url === target.href &&
-        (labelled === expected || (!labelled && !candidates.length)) &&
+        (labelled === expected ||
+          (!labelled &&
+            !candidates.length &&
+            termConfirmed(target.title, cfg) === true)) &&
         termConfirmed(context, cfg) !== false;
       if (!matches(page) && !exactAdmin) {
         pages.push({
@@ -455,11 +492,29 @@ async function followChildsMath(pages, cfg, deadline, cancelled) {
       page = { ...page, verifiedCourse: expected };
       pages.push(page);
       const followed = new Set();
-      for (let n = 0; n < 2 && !cancelled() && Date.now() < deadline; n++) {
+      const links = [];
+      for (let n = 0; n < 8 && !cancelled() && Date.now() < deadline; n++) {
         // The collector only exposes the ordinary Course Information and
         // Important Dates navigation links. Prioritize the latter if present.
-        const link = navigationTargets(page, cfg, "ChildsMath")
-          .filter((x) => !x.courseHome && !followed.has(x.href))
+        links.push(
+          ...navigationTargets(page, cfg, "ChildsMath").filter(
+            (x) => !x.courseHome,
+          ),
+        );
+        const link = links
+          .filter(
+            (x) =>
+              !x.courseHome &&
+              !followed.has(x.href) &&
+              /^Course Information$|^Important Dates$/i.test(x.title) &&
+              new URL(x.href).pathname
+                .toLowerCase()
+                .startsWith(
+                  new URL(target.href).pathname
+                    .toLowerCase()
+                    .replace(/student_admin\.php$/, ""),
+                ),
+          )
           .sort(
             (a, b) =>
               Number(/^Important Dates$/i.test(b.title)) -
@@ -469,10 +524,11 @@ async function followChildsMath(pages, cfg, deadline, cancelled) {
         followed.add(link.href);
         // Preserve tab context (the original code opened a new tab here).
         // The URL is an observed portal link, not an inferred endpoint.
+        await trackTemp(created.id, link.href);
         await chrome.tabs.update(created.id, { url: link.href });
         visits++;
         tab = await tabComplete(created.id);
-        page = await readTab(tab, "ChildsMath");
+        page = await readTab(tab, "ChildsMath", true);
         if (
           !matches(page) ||
           page.pageKind !== "dates" ||
@@ -482,6 +538,7 @@ async function followChildsMath(pages, cfg, deadline, cancelled) {
           page = await readTab(
             await tabComplete(created.id, 2500),
             "ChildsMath",
+            true,
           );
         }
         if (!matches(page) || page.pageKind !== "dates") {
@@ -497,10 +554,9 @@ async function followChildsMath(pages, cfg, deadline, cancelled) {
           verifiedCourse: expected,
           attemptedDateList: true,
         });
-        if (page.datedLines?.length) break;
       }
     } finally {
-      await chrome.tabs.remove(created.id).catch(() => {});
+      await closeTemporary(created.id);
     }
   }
   cfg.scanProgress = {
@@ -580,7 +636,10 @@ export async function followPortal(
     pages
       .filter(
         (p) =>
-          p.pageKind === "content" && p.verifiedCourse && p.materials?.length,
+          p.pageKind === "content" &&
+          p.verifiedCourse &&
+          p.materials?.length &&
+          !p.coverageReasons?.length,
       )
       .map((p) => avenueOrg(p.revisit)),
   );
@@ -594,7 +653,7 @@ export async function followPortal(
       coveredContent.has(expectedOrg)
     )
       return;
-    const created = await chrome.tabs.create({ url: next.href, active: false });
+    const created = await openTemporary(next.href);
     try {
       const tab = await tabComplete(created.id);
       if (
@@ -613,7 +672,8 @@ export async function followPortal(
       const correct = (p) =>
         p.status === "visible" &&
         (!next.expectedCourse || matchingTitle(p, next.expectedCourse)) &&
-        (!next.materialList || p.pageKind === "content");
+        (!next.materialList || p.pageKind === "content") &&
+        (!next.dateList || p.pageKind === "dates");
       const ready = (p) =>
         correct(p) &&
         (p.pageKind === "course"
@@ -664,14 +724,15 @@ export async function followPortal(
       if (
         confirmedPage.pageKind === "content" &&
         confirmedPage.verifiedCourse &&
-        confirmedPage.materials?.length
+        confirmedPage.materials?.length &&
+        !confirmedPage.coverageReasons?.length
       ) {
         coveredContent.add(expectedOrg);
       }
       pages.push(confirmedPage);
       enqueue(confirmedPage, next.depth);
     } finally {
-      await chrome.tabs.remove(created.id).catch(() => {});
+      await closeTemporary(created.id);
     }
   }
   // Equivalent menu aliases and direct student listing URLs refer to the same
@@ -731,7 +792,27 @@ function combine(pages, cfg, source) {
   let items = visible.flatMap((p) => parsePage(p, cfg, source));
   // Same identity may appear in multiple pages. Keep differing dates for the
   // server to flag, but remove identical repeated records before transmission.
-  items = [...new Map(items.map((i) => [JSON.stringify(i), i])).values()];
+  const unique = new Map();
+  for (const i of items) {
+    const key = JSON.stringify([
+      i.course,
+      i.type,
+      i.sourceId,
+      i.date,
+      i.time,
+      i.end,
+      i.room,
+      i.url,
+    ]);
+    const old = unique.get(key);
+    unique.set(key, {
+      ...old,
+      ...i,
+      ...(old?.available || i.available ? { available: true } : {}),
+      ...(old?.assigned && !i.assigned ? { assigned: old.assigned } : {}),
+    });
+  }
+  items = [...unique.values()];
   const outcome = visible.length
     ? "partial"
     : pages.some((p) => p.status === "sign_in")
@@ -752,6 +833,7 @@ async function sync(manual) {
   const cancelled = () => generation !== run;
   let connection;
   try {
+    await recoverTemporary();
     let saved = await get();
     if (!saved.handle || !saved.device) throw Error("Connect Lock In first.");
     if (!manual && !saved.automatic) return saved;
@@ -786,6 +868,7 @@ async function sync(manual) {
         results: [],
         pendingBatches: {},
         scanOffsets: {},
+        nextRetry: {},
       });
       saved = await get();
     } else if (saved.configVersion !== cfg.syncConfigVersion) {
@@ -800,9 +883,11 @@ async function sync(manual) {
     }
     const due = ["Mosaic", "Avenue", "ChildsMath"].filter(
       (s) =>
-        saved.pendingBatches?.[s]?.length ||
-        manual ||
-        now - (saved.last?.[s] || 0) >= intervals[s] * 60000,
+        saved.enabledSources?.[s] !== false &&
+        (saved.pendingBatches?.[s]?.length ||
+          manual ||
+          (now >= (saved.nextRetry?.[s] || 0) &&
+            now - (saved.last?.[s] || 0) >= intervals[s] * 60000)),
     );
     if (!due.length) return saved;
     async function upload(source, batches) {
@@ -891,6 +976,7 @@ async function sync(manual) {
       await set({
         message: "Checking " + source + "…",
         activeSource: source,
+        lastAttempt: { ...(await get()).lastAttempt, [source]: now },
       });
       try {
         const pending = (await get()).pendingBatches?.[source];
@@ -918,99 +1004,89 @@ async function sync(manual) {
         const matching = tabs
           .filter((t) => sourceFor(t.url) === source)
           .slice(0, 20);
-        const pages = await Promise.all(
+        const openPages = await Promise.all(
           matching.map((t) => readTab(t, source)),
         );
-        // Don't change a student's open portal tabs. If none shows the
-        // requested Avenue semester, use a temporary roster tab instead.
-        const hasRoster = pages.some(
-          (p) =>
-            p.status === "visible" &&
-            p.pageKind === "roster" &&
-            (source !== "Avenue" ||
-              (termConfirmed(p.selectedTerm || "", cfg) === true &&
-                p.navigation?.some((x) => x.courseHome)) ||
-              p.navigation?.some(
-                (x) => x.courseHome && termConfirmed(x.title, cfg) === true,
-              )),
-        );
-        if (
-          (manual || saved.automatic) &&
-          (!matching.length ||
-            ((source === "Avenue" || source === "ChildsMath") && !hasRoster)) &&
-          (!matching.length || source === "Avenue" || saved.follow !== false)
-        ) {
-          const opened = await chrome.tabs.create({
-            url: entries[source],
-            active: false,
-          });
+        const pages = [];
+        const following = saved.follow !== false;
+        // Open pages provide safe navigation hints, not proof of freshness.
+        // A fresh temporary roster/schedule is required even if one is open.
+        if (following) {
+          const opened = await openTemporary(entries[source]);
           try {
             const tab = await tabComplete(opened.id);
-            if (sourceFor(tab?.url) === source) {
-              let page = await readTab(
-                tab,
+            let page = await readTab(
+              tab,
+              source,
+              true,
+              cfg.portalStart || cfg.start,
+            );
+            if (
+              source === "Avenue" &&
+              page.status === "visible" &&
+              !navigationTargets(page, cfg, source).some((x) => x.courseHome)
+            ) {
+              await delay(800);
+              page = await readTab(
+                await tabComplete(opened.id, 2500),
                 source,
                 true,
                 cfg.portalStart || cfg.start,
               );
-              if (
-                source === "Avenue" &&
-                page.status === "visible" &&
-                !navigationTargets(page, cfg, source).some((x) => x.courseHome)
-              ) {
-                await delay(800);
-                page = await readTab(
-                  await tabComplete(opened.id, 2500),
-                  source,
-                  true,
-                  cfg.portalStart || cfg.start,
-                );
-              }
-              pages.push(page);
-            } else
-              pages.push({
+            }
+            if (sourceFor(tab?.url) !== source)
+              page = {
                 status: /login|signin|auth|microsoftonline/i.test(
                   tab?.url || "",
                 )
                   ? "sign_in"
                   : "unavailable",
-              });
+              };
+            pages.push(page);
           } finally {
-            await chrome.tabs.remove(opened.id).catch(() => {});
+            await closeTemporary(opened.id);
           }
+        } else {
+          pages.push(
+            ...openPages.map((p) => ({
+              ...p,
+              coverageReasons: [
+                ...(p.coverageReasons || []),
+                "navigation disabled; open page not freshness verified",
+              ],
+            })),
+          );
         }
-        // A failed read of an open tab must not suppress a later clean visit.
         const seen = new Set(
           pages
             .filter((p) => p.status === "visible")
             .map((p) => p.revisit)
             .filter(Boolean),
         );
-        // Always prioritize current roster navigation. Remembered pages can
-        // point to old semesters and must not consume the fresh scan's budget.
-        const following = source !== "Mosaic" && saved.follow !== false;
         cfg.scanOffset = (await get()).scanOffsets?.[source] || 0;
         cfg.scanProgress = undefined;
-        if (following && !cancelled())
+        if (following && source !== "Mosaic" && !cancelled())
           await followPortal(pages, cfg, source, seen, deadline, cancelled);
-        const freshRoster = pages.some(
-          (p) => p.status === "visible" && p.pageKind === "roster",
-        );
+        const freshRoster =
+          following &&
+          pages.some((p) => p.status === "visible" && p.pageKind === "roster");
         if (
-          !manual &&
-          saved.automatic &&
+          following &&
           !cancelled() &&
           (source === "Mosaic" || (source === "Avenue" && !freshRoster))
-        )
+        ) {
+          const hints = [
+            ...new Set([
+              ...openPages.map((p) => p.revisit).filter(Boolean),
+              ...(remembered[source] || []),
+            ]),
+          ];
           pages.push(
-            ...(await revisit(
-              remembered[source] || [],
-              source,
-              seen,
-              deadline,
-              cancelled,
-            )),
+            ...(await revisit(hints, source, seen, deadline, cancelled)),
           );
+        }
+        // If a fresh check failed, don't overwrite a usable previous snapshot
+        // with stale data from a student tab.
         if (cancelled()) return await get();
         remembered[source] = [
           ...new Set([
@@ -1123,9 +1199,7 @@ async function sync(manual) {
             ...(tabs.filter((t) => sourceFor(t.url) === source).length > 20
               ? ["open tab cap"]
               : []),
-            ...(source !== "Mosaic" && !following
-              ? ["course navigation disabled"]
-              : []),
+            ...(!following ? ["course navigation disabled"] : []),
             ...(source !== "Mosaic" && !freshRoster
               ? ["roster not verified"]
               : []),
@@ -1212,6 +1286,10 @@ async function sync(manual) {
             report.outcome === "partial" && coverage.complete
               ? { ...current.last, [source]: now }
               : current.last,
+          nextRetry: {
+            ...current.nextRetry,
+            [source]: coverage.complete ? 0 : now + 30 * 60000,
+          },
           remembered,
         });
         total += receipt.added + receipt.updated;
@@ -1229,6 +1307,7 @@ async function sync(manual) {
           return await get();
         }
         await set({
+          nextRetry: { ...current.nextRetry, [source]: now + 30 * 60000 },
           results: [
             {
               source,
@@ -1346,7 +1425,17 @@ chrome.runtime.onMessage.addListener((msg, sender, reply) => {
           generation++;
           await set({ message: "Automatic sync paused." });
         }
-        await set({ automatic, follow });
+        await set({
+          automatic,
+          follow,
+          ...(msg.enabledSources
+            ? {
+                enabledSources: Object.fromEntries(
+                  sources.map((s) => [s, msg.enabledSources[s] !== false]),
+                ),
+              }
+            : {}),
+        });
         await ensureAlarm(automatic);
         return get();
       }

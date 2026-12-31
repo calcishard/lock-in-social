@@ -1,6 +1,6 @@
 import { CompanionPanel } from "@/app/sync/companion-panel";
 import { excludedCourse } from "@/app/sync/exclusions";
-import { changeKey } from "@/app/sync/merge";
+import { releaseFields, changeKey } from "@/app/sync/merge";
 
 import { clock } from "@/app/dates";
 import { type Data } from "@/app/model";
@@ -116,9 +116,14 @@ export function SyncBoard({
                   ? {
                       ...i,
                       date: q.incoming.date,
-                      ...(q.incoming.sourceKey
-                        ? { assigned: q.incoming.assigned }
+                      ...(q.incoming.calendarOccurrence
+                        ? {
+                            title: q.incoming.title,
+                            calendarOccurrence: q.incoming.calendarOccurrence,
+                            group: q.incoming.group,
+                          }
                         : {}),
+                      ...releaseFields(i, q.incoming),
                       room: q.incoming.room || i.room,
                       url: q.incoming.providerRecordId
                         ? i.url || q.incoming.url

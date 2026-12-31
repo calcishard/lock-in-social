@@ -1,3 +1,4 @@
+import { releaseDay } from "./release";
 import { isExam, isWork, sortDates, type Data, type Item } from "@/app/model";
 
 export function indexPlanner(items: Item[]) {
@@ -53,7 +54,11 @@ export function progressFor(data: Data, from: string, to: string) {
     if (item.type === "Class" && contains(item.date)) {
       m.classes++;
       if (item.status === "Attended") m.att++;
-    } else if (item.type === "Assignment" && contains(item.assigned)) {
+    } else if (
+      item.type === "Assignment" &&
+      !!releaseDay(item) &&
+      contains(releaseDay(item))
+    ) {
       m.total++;
       if (item.status !== "Not started") m.started++;
       if (item.status === "Completed") m.done++;

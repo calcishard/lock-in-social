@@ -50,6 +50,16 @@ export function valid(data: Data) {
         (!Array.isArray(data.blockedItems) ||
           data.blockedItems.length > 20000 ||
           !data.blockedItems.every((k) => str(k, 4096)))) ||
+      (data.nonTeachingDates !== undefined &&
+        (!Array.isArray(data.nonTeachingDates) ||
+          data.nonTeachingDates.length > 100 ||
+          !data.nonTeachingDates.every(
+            (d) =>
+              typeof d === "string" &&
+              date(d) &&
+              d >= data.start &&
+              d <= data.finish,
+          ))) ||
       (data.skipIds !== undefined &&
         (!Array.isArray(data.skipIds) ||
           data.skipIds.length > 20000 ||
@@ -116,6 +126,17 @@ export function valid(data: Data) {
           (!i.date || date(i.date)) &&
           str(i.assigned, 10) &&
           (!i.assigned || date(i.assigned)) &&
+          (i.releaseOrigin === undefined ||
+            ["manual", "portal", "unknown"].includes(i.releaseOrigin)) &&
+          (i.firstSeen === undefined || date(i.firstSeen)) &&
+          (i.availableSince === undefined || date(i.availableSince)) &&
+          (i.closingDate === undefined || date(i.closingDate)) &&
+          (i.closingTime === undefined ||
+            i.closingTime === "" ||
+            validTime(i.closingTime)) &&
+          optionalString(i.calendarOccurrence, 32) &&
+          (i.schedulePattern === undefined ||
+            typeof i.schedulePattern === "boolean") &&
           str(i.prep, 10) &&
           (!i.prep || date(i.prep)) &&
           str(i.time, 5) &&

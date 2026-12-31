@@ -1,3 +1,4 @@
+import { releaseDay } from "./release";
 import { reviewStart } from "./study-plan";
 import { add, days } from "@/app/dates";
 import { isExam, isWork, study, type Data, type Item } from "@/app/model";
@@ -35,7 +36,8 @@ export function forecast(data: Data, today: string) {
   const late = work.filter((i) => i.date < start);
   for (const i of work) {
     if (i.date < start || i.date > data.finish) continue;
-    const from = (isExam(i.type) ? reviewStart(i) : i.assigned) || start;
+    const from = isExam(i.type) ? reviewStart(i) : releaseDay(i);
+    if (!from) continue;
     // Leave the due date clear unless it is the only possible work day.
     const first = Math.max(0, days(start, from));
     const due = days(start, i.date);

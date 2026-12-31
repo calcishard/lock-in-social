@@ -281,8 +281,8 @@ test("course assessment formats distinguish final projects and named quizzes fro
     cfg,
     "Avenue",
   );
-  assert.equal(quiz[0].type, "Test");
-  assert.equal(quiz[0].date, "2027-02-12");
+  // A closing date alone is not an assignment deadline.
+  assert.equal(quiz.length, 0);
   assert.equal(
     parseDate("12 January 2027 or 13 January 2027", cfg, true),
     null,

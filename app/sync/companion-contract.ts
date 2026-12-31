@@ -129,6 +129,7 @@ export function configSignature(data: Data) {
     data.start,
     data.finish,
     data.portalTerm,
+    data.nonTeachingDates,
     data.zone,
     data.autoCourses,
     data.courses,
