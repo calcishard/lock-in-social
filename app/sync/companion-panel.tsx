@@ -1,4 +1,5 @@
 import { api, post } from "@/app/client";
+import type { SourceStates } from "@/app/sync/companion-contract";
 import type { Receipt } from "@/app/sync/companion";
 import { useEffect, useState } from "react";
 
@@ -11,7 +12,10 @@ const labels = {
 export function CompanionPanel() {
   const [status, set] = useState<{
     devices: number;
+    semesterId: string;
+    syncConfigVersion: number;
     receipts: Receipt[];
+    sources?: SourceStates;
   } | null>(null);
   const [message, say] = useState("");
   const refresh = () =>
@@ -57,7 +61,50 @@ export function CompanionPanel() {
             · {r.received} detected · {r.added} new · {r.updated} updated ·{" "}
             {r.held} held · {r.skipped} skipped ·{" "}
             {new Date(r.at).toLocaleString()}
+            {r.conflicts
+              ? " · " + r.conflicts + " conflicting observations"
+              : ""}
+            {r.final === false ? " · Batch saved; more queued" : ""}
+            {r.coverage?.complete === false
+              ? " · Incomplete coverage: " + r.coverage.reasons.join(", ")
+              : ""}
+            {status.sources?.[r.source]?.lastConfirmedAt
+              ? " · Last confirmed " +
+                new Date(
+                  status.sources[r.source]!.lastConfirmedAt!,
+                ).toLocaleString()
+              : ""}
           </small>
+          {r.final === false &&
+            r.scanId &&
+            !r.coverage?.reasons.includes("scan discarded by user") && (
+              <button
+                className="ghost"
+                onClick={async () => {
+                  if (
+                    !confirm(
+                      "Discard this incomplete scan? Already accepted batches in this scan will need to be collected again. Existing planner items will not be deleted.",
+                    )
+                  )
+                    return;
+                  try {
+                    await post("companion", {
+                      action: "discard_scan",
+                      semesterId: status.semesterId,
+                      syncConfigVersion: status.syncConfigVersion,
+                      source: r.source,
+                      scanId: r.scanId,
+                    });
+                    say("Incomplete scan discarded. Sync again.");
+                    refresh();
+                  } catch (e) {
+                    say((e as Error).message);
+                  }
+                }}
+              >
+                Discard incomplete scan
+              </button>
+            )}
         </div>
       ))}
       {!!status?.devices && (

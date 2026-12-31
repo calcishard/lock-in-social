@@ -1,5 +1,10 @@
 import { todayISO } from "@/app/dates";
 import { empty, type Data } from "@/app/model";
+import {
+  initializeContract,
+  configSignature,
+  stableCourseId,
+} from "@/app/sync/companion-contract";
 import { valid } from "@/app/planner/validation";
 import { getAuthUser } from "@/app/server/auth";
 import { milestones } from "@/app/social/achievements";
@@ -64,12 +69,26 @@ export async function readRevision(id: string) {
   return row?.revision ?? 0;
 }
 
-export async function load(id: string) {
+export async function load(
+  id: string,
+  retry = true,
+): Promise<{ data: Data; revision: number; owner: string }> {
   const [row] = await getDb()
     .select()
     .from(semester)
     .where(eq(semester.owner, id));
   const data: Data = row ? JSON.parse(row.payload) : structuredClone(empty);
+  if (row && (!data.semesterId || !data.syncConfigVersion)) {
+    const migrated = initializeContract(data);
+    const [saved] = await getDb()
+      .update(semester)
+      .set({ payload: JSON.stringify(migrated), revision: row.revision + 1 })
+      .where(and(eq(semester.owner, id), eq(semester.revision, row.revision)))
+      .returning({ revision: semester.revision });
+    if (saved) return { data: migrated, revision: saved.revision, owner: id };
+    if (retry) return load(id, false);
+    throw Error("Planner changed during migration. Retry.");
+  }
   return { data, revision: row?.revision ?? 0, owner: id };
 }
 
@@ -80,7 +99,15 @@ export async function loadPlanner(id: string) {
     load(id),
     secret("rooms:" + id),
   ]);
-  return { data: { ...data, rooms: Object.keys(places ?? {}) }, revision };
+  const companionSources = Object.fromEntries(
+    Object.entries(data.companionSources || {}).map(
+      ([source, { scan, ...status }]) => [source, status],
+    ),
+  );
+  return {
+    data: { ...data, companionSources, rooms: Object.keys(places ?? {}) },
+    revision,
+  };
 }
 
 type Snapshot = Awaited<ReturnType<typeof load>>;
@@ -97,12 +124,46 @@ export async function write(
   if (!valid(data)) throw Error("Please check the planner details.");
   data.tables = table ?? previous.data.tables;
   data.solo = options ? options.solo : previous.data.solo;
-  // Existing rows are append-only; allocate stable opaque IDs without migrating old data.
-  data.courseIds = data.courses.map(
-    (_, c) =>
-      (!options?.newCourseIds && previous.data.courseIds?.[c]) ||
-      crypto.randomUUID(),
-  );
+  const reset = options?.newCourseIds;
+  if (reset || !previous.data.semesterId) {
+    const initialized = initializeContract({
+      ...data,
+      semesterId: undefined,
+      syncConfigVersion: undefined,
+      courseIds: undefined,
+    });
+    Object.assign(data, initialized);
+  } else {
+    data.semesterId = previous.data.semesterId;
+    data.portalTerm = data.portalTerm || previous.data.portalTerm;
+    data.courseIds = data.courses.map(
+      (c, i) =>
+        previous.data.courseIds?.[i] ||
+        stableCourseId({ ...data, courseIds: undefined }, c),
+    );
+    data.syncConfigVersion =
+      (previous.data.syncConfigVersion || 1) +
+      (configSignature(data) !== configSignature(previous.data) ? 1 : 0);
+  }
+  // A server-produced new preview may carry forward an unselected source
+  // after an approval changes discovery scope. A client settings save cannot
+  // reauthorize an old preview by simply echoing it.
+  if (
+    data.companionDraft &&
+    data.companionDraft.id !== previous.data.companionDraft?.id
+  )
+    data.companionDraft = {
+      ...data.companionDraft,
+      configVersion: data.syncConfigVersion,
+    };
+  if (
+    previous.data.portalTerm &&
+    data.portalTerm !== previous.data.portalTerm &&
+    !reset
+  ) {
+    data.companionDraft = undefined;
+    data.companionSources = {};
+  }
   data.earned = previous.data.earned ?? {};
   data.earned = milestones(data, todayISO(data.zone)).awards;
   const payload = JSON.stringify({ ...data, rooms: undefined });

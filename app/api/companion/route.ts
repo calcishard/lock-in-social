@@ -1,33 +1,33 @@
 import { boundedJson } from "@/app/server/request-json";
 import { identity, json, keep, load, secret, write } from "@/app/server/store";
-import {
-  ingestCompanion,
-  type Receipt,
-  type Report,
-} from "@/app/sync/companion";
+import { type Report } from "@/app/sync/companion";
 
 import {
   approveCompanion,
   needsReview,
   reviewCourses,
   semesterKey,
-  stageCompanion,
 } from "@/app/sync/companion-review";
+import {
+  assertScope,
+  portalStart,
+  protocol,
+} from "@/app/sync/companion-contract";
+import {
+  acceptBatch,
+  discardScan,
+  type Batch,
+} from "@/app/sync/companion-batches";
 import { excludedCourse } from "@/app/sync/exclusions";
 
 export const dynamic = "force-dynamic";
-type CompanionState = { devices: string[]; receipts: Receipt[] };
-const key = (id: string) => "companion:" + id;
+type CompanionState = { devices: string[] };
 const deviceKey = (id: string) => "companion-devices:" + id;
 const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 async function state(id: string): Promise<CompanionState> {
-  const [devices, receipts] = await Promise.all([
-    secret(deviceKey(id)),
-    secret(key(id)),
-  ]);
+  const devices = await secret(deviceKey(id));
   return {
     devices: Array.isArray(devices) ? devices : [],
-    receipts: Array.isArray(receipts) ? receipts : [],
   };
 }
 
@@ -35,13 +35,28 @@ export async function GET(req: Request) {
   const me = await identity(req);
   if (!me) return json(null, 401);
   const [config, saved] = await Promise.all([load(me.id), state(me.id)]);
+  const device = new URL(req.url).searchParams.get("device");
+  if (device && !saved.devices.includes(device))
+    return json({ message: "Pairing revoked." }, 403);
   return json({
+    protocol,
+    semesterId: config.data.semesterId,
+    syncConfigVersion: config.data.syncConfigVersion,
+    portalTerm: config.data.portalTerm,
+    portalStart: portalStart(config.data),
+    sources: Object.fromEntries(
+      Object.entries(config.data.companionSources || {}).map(
+        ([source, { scan, ...status }]) => [source, status],
+      ),
+    ),
     handle: me.handle,
     courses: [
       ...new Set([
         ...config.data.courses,
         ...(config.data.autoCourses &&
-        config.data.companionDraft?.term === semesterKey(config.data)
+        config.data.companionDraft?.term === semesterKey(config.data) &&
+        config.data.companionDraft.configVersion ===
+          config.data.syncConfigVersion
           ? reviewCourses(config.data.companionDraft)
           : []),
       ]),
@@ -64,7 +79,9 @@ export async function GET(req: Request) {
     finish: config.data.finish,
     zone: config.data.zone,
     devices: saved.devices.length,
-    receipts: saved.receipts,
+    receipts: Object.values(config.data.companionSources || {}).flatMap((s) =>
+      s.lastReceipt ? [s.lastReceipt] : [],
+    ),
   });
 }
 
@@ -80,7 +97,15 @@ export async function POST(req: Request) {
     action?: string;
     device?: string;
     reports?: Report[];
+    protocol?: number;
+    batch?: Batch;
+    semesterId?: string;
+    syncConfigVersion?: number;
+    selectedSources?: Report["source"][];
+    includeZero?: string[];
     draftId?: string;
+    source?: Report["source"];
+    scanId?: string;
     omitCourses?: string[];
     omitItems?: string[];
   } | null;
@@ -90,9 +115,39 @@ export async function POST(req: Request) {
     await keep(deviceKey(me.id), []);
     return json({ ok: true });
   }
+  if (body.action === "discard_scan") {
+    try {
+      const previous = await load(me.id);
+      if (
+        !body.source ||
+        !body.scanId ||
+        !body.semesterId ||
+        !body.syncConfigVersion
+      )
+        return json(null, 400);
+      const next = discardScan(
+        previous.data,
+        {
+          semesterId: body.semesterId,
+          syncConfigVersion: body.syncConfigVersion,
+        },
+        body.source,
+        body.scanId,
+      );
+      if (!(await write(previous, next)))
+        return json({ message: "Planner changed. Retry." }, 409);
+      return json({ ok: true });
+    } catch (e) {
+      return json(
+        { message: e instanceof Error ? e.message : "Could not discard scan." },
+        409,
+      );
+    }
+  }
   if (body.action === "approve") {
     try {
       const previous = await load(me.id);
+      assertScope(previous.data, body);
       if (previous.data.companionDraft?.id !== body.draftId)
         return json(
           { message: "The import preview changed. Review the latest scan." },
@@ -103,19 +158,17 @@ export async function POST(req: Request) {
         body.draftId ?? "",
         body.omitCourses ?? [],
         body.omitItems ?? [],
+        body.selectedSources,
+        body.includeZero,
       );
       if (!(await write(previous, result.data)))
         return json({ message: "Planner changed. Review and retry." }, 409);
-      await keep(key(me.id), result.receipts);
+
       return json({ receipts: result.receipts });
-    } catch {
-      return json(
-        {
-          message:
-            "Could not approve the preview. Review the latest scan and try again.",
-        },
-        400,
-      );
+    } catch (e) {
+      const message =
+        e instanceof Error ? e.message : "Could not approve preview.";
+      return json({ message }, /changed/i.test(message) ? 409 : 400);
     }
   }
   if (typeof body.device !== "string" || !uuid.test(body.device))
@@ -136,7 +189,8 @@ export async function POST(req: Request) {
   }
   if (body.action !== "sync" || !saved.devices.includes(body.device))
     return json({ message: "Pair this browser with Lock In first." }, 403);
-  if (!Array.isArray(body.reports)) return json(null, 400);
+  if (body.protocol !== protocol || !body.batch)
+    return json({ message: "Update Lock In Companion before syncing." }, 426);
   try {
     for (let attempt = 0; attempt < 2; attempt++) {
       if (!(await state(me.id)).devices.includes(body.device))
@@ -148,36 +202,28 @@ export async function POST(req: Request) {
         (!previous.data.courses.length && !previous.data.autoCourses)
       )
         return json({ message: "Set up your semester first." }, 400);
-      const review = needsReview(previous.data);
-      const result = review
-        ? stageCompanion(previous.data, body.reports)
-        : ingestCompanion(previous.data, body.reports);
-      if (!review && !previous.data.companionReviewed) {
-        result.data = {
-          ...result.data,
-          companionReviewed: semesterKey(previous.data),
-        };
-        result.changed = true;
-      }
+      const accepted = acceptBatch(previous.data, body.device, body.batch);
+      const result = { ...accepted, receipts: [accepted.receipt] };
       if (result.changed && !(await write(previous, result.data))) continue;
       // Don't recreate revoked pairing data if a user disconnected in the meantime.
-      const current = await state(me.id);
-      await keep(key(me.id), [
-        ...result.receipts,
-        ...current.receipts.filter(
-          (r) => !result.receipts.some((x) => x.source === r.source),
-        ),
-      ]);
-      return json({ receipts: result.receipts });
+
+      return json({
+        receipts: result.receipts,
+        semesterId: result.data.semesterId,
+        syncConfigVersion: result.data.syncConfigVersion,
+      });
     }
     return json({ message: "Planner changed. Retry synchronization." }, 409);
-  } catch {
+  } catch (e) {
+    const message =
+      e instanceof Error ? e.message : "Could not import records.";
     return json(
-      {
-        message:
-          "Could not import these records. Check the semester and review outstanding date changes.",
-      },
-      400,
+      { message },
+      /changed|sequence|previous scan|scan discarded/i.test(message)
+        ? 409
+        : /limit/i.test(message)
+          ? 413
+          : 400,
     );
   }
 }

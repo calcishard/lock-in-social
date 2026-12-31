@@ -7,6 +7,12 @@ export async function collectVisible(
   semesterStart = "",
   numberPattern = courseNumberPattern,
 ) {
+  const coverageReasons = [];
+  /** @template T @param {T[]} list @param {number} n @param {string} reason @returns {T[]} */
+  const cap = (list, n, reason) => {
+    if (list.length > n) coverageReasons.push(reason);
+    return list.slice(0, n);
+  };
   const path = location.pathname.toLowerCase();
   if (
     source === "Mosaic" &&
@@ -82,6 +88,7 @@ export async function collectVisible(
           (priority ? urgent : other).push(e.shadowRoot);
         }
     }
+    if (urgent.length || other.length) coverageReasons.push("shadow root cap");
     return roots;
   }
   let roots = shadowRoots();
@@ -269,9 +276,12 @@ export async function collectVisible(
   // Map calendar columns using real table row/column spans; only import the
   // explicitly displayed dates. Never extrapolate a weekly view across a term.
   if (source === "Mosaic")
-    for (const table of all("table").slice(0, 35)) {
+    for (const table of cap(all("table"), 35, "table cap")) {
       const rows = [...table.rows];
-      if (rows.length > 250) continue;
+      if (rows.length > 10000) {
+        coverageReasons.push("table row cap");
+        continue;
+      }
       const occupied = [],
         days = new Map();
       for (let y = 0; y < rows.length; y++) {
@@ -344,7 +354,11 @@ export async function collectVisible(
     }
   };
   const linkOf = (e) => safeHref(e?.querySelector("a[href]"));
-  for (const table of all("table,[role=table],d2l-table").slice(0, 30)) {
+  for (const table of cap(
+    all("table,[role=table],d2l-table"),
+    30,
+    "table cap",
+  )) {
     const rows = [...table.querySelectorAll("tr,[role=row]")].filter(visible);
     const header = rows.find((r) => r.querySelector("th,[role=columnheader]"));
     if (!header) continue;
@@ -377,24 +391,25 @@ export async function collectVisible(
       continue;
     const relevant =
       /frequency|assignment|quiz|title|name|course|subject|class|due|deadline|closes?|end date|start|time|component|section|day|room|location|facility|release|open|available|posted|item|event|assessment|activity|folder|type|deliverable|submission|task|project|report|discussion|presentation|reading/i;
-    const data = rows
-      .filter((r) => r !== header)
-      .slice(0, 400)
-      .map((r) =>
-        [...r.querySelectorAll("td,[role=cell]")].slice(0, 20).map((e, i) =>
-          relevant.test(headers[i] || "")
-            ? {
-                text:
-                  source === "Mosaic"
-                    ? String(e.innerText || e.textContent || "")
-                        .trim()
-                        .slice(0, 1000)
-                    : text(e, 300),
-                href: linkOf(e),
-              }
-            : { text: "" },
-        ),
-      );
+    const data = cap(
+      rows.filter((r) => r !== header),
+      10000,
+      "table row cap",
+    ).map((r) =>
+      [...r.querySelectorAll("td,[role=cell]")].slice(0, 20).map((e, i) =>
+        relevant.test(headers[i] || "")
+          ? {
+              text:
+                source === "Mosaic"
+                  ? String(e.innerText || e.textContent || "")
+                      .trim()
+                      .slice(0, 1000)
+                  : text(e, 300),
+              href: linkOf(e),
+            }
+          : { text: "" },
+      ),
+    );
     if (data.length) tables.push({ headers, rows: data });
   }
   if (
@@ -418,8 +433,8 @@ export async function collectVisible(
       path,
     )
   ) {
-    for (const table of all("table").slice(0, 15)) {
-      for (const r of [...table.rows].slice(0, 400)) {
+    for (const table of cap(all("table"), 15, "date table cap")) {
+      for (const r of cap([...table.rows], 10000, "date row cap")) {
         const c = r.cells[0];
         if (!visible(c)) continue;
         const value = String(c.innerText || "")
@@ -447,7 +462,7 @@ export async function collectVisible(
       ...all("h1,h2,h3,h4,[role=heading],strong,b"),
     ];
     const found = new Set();
-    for (const entry of entries.slice(0, 400)) {
+    for (const entry of cap(entries, 10000, "grid cap")) {
       const value = String(entry.innerText || "").trim();
       if (!label.test(value) && !dueLabel.test(value)) continue;
       // The link often contains just "Assignment #1"; its visible parent
@@ -492,9 +507,10 @@ export async function collectVisible(
     }
   }
   if (source === "Avenue" || (source === "ChildsMath" && pageKind === "dates"))
-    for (const e of all("[role=listitem],li,d2l-card,d2l-list-item").slice(
-      0,
-      400,
+    for (const e of cap(
+      all("[role=listitem],li,d2l-card,d2l-list-item"),
+      10000,
+      "card cap",
     )) {
       const heading = e.querySelector("h2,h3,h4,[role=heading],a[href]");
       if (!heading || !visible(heading)) continue;
@@ -522,7 +538,7 @@ export async function collectVisible(
     // Modern Lessons renders the visible topic tree in a same-origin iframe.
     // Read only its ordinary topic links, not embedded documents or assessments.
     if (owner && /^\/d2l\/le\/lessons\/\d+(?:\/units\/\d+)?\/?$/.test(path)) {
-      for (const frame of all("iframe").slice(0, 12)) {
+      for (const frame of cap(all("iframe"), 12, "iframe cap")) {
         try {
           const doc = frame.contentDocument;
           if (!doc || doc.location?.origin !== location.origin) continue;
@@ -534,7 +550,7 @@ export async function collectVisible(
         }
       }
     }
-    for (const a of [...new Set(links)].slice(0, 500)) {
+    for (const a of cap([...new Set(links)], 10000, "material cap")) {
       const url = safeHref(a),
         name = text(a, 160);
       if (
@@ -555,7 +571,7 @@ export async function collectVisible(
     const materialLabel =
       /^(?:course outline|syllabus|lecture schedule|lecture notes|course materials?|(?:\d+(?:st|nd|rd|th) edition )?suggested problems|how to study|late policy|msaf faq|instructor office hours|ta information page|sample tests)$/i;
     const folder = path.slice(0, path.lastIndexOf("/") + 1);
-    for (const a of all("a[href]").slice(0, 150)) {
+    for (const a of cap(all("a[href]"), 10000, "course link cap")) {
       const title = text(a, 160),
         href = safeHref(a);
       if (!href || !materialLabel.test(title)) continue;
@@ -572,7 +588,7 @@ export async function collectVisible(
   const navigation = [];
   if (source === "Avenue") {
     const courseId = path.match(/^\/d2l\/home\/(\d+)\/?$/)?.[1];
-    const shown = all("a[href]").slice(0, 600);
+    const shown = cap(all("a[href]"), 10000, "roster link cap");
     // The normal Assessments menu also contains ordinary navigation anchors
     // when closed. Browser background tabs may not keep the dropdown open.
     // Only accept exact Assignments/Quizzes links for this same course ID;
@@ -636,7 +652,7 @@ export async function collectVisible(
     }
   }
   if (source === "ChildsMath")
-    for (const a of all("a[href]").slice(0, 200)) {
+    for (const a of cap(all("a[href]"), 10000, "navigation cap")) {
       const u = new URL(a.href, location.href);
       if (u.origin !== location.origin) continue;
       const label = text(a, 160);
@@ -685,11 +701,13 @@ export async function collectVisible(
     tables,
     grid,
     cards,
-    datedLines: datedLines.slice(0, 400),
+    datedLines: cap(datedLines, 10000, "date line cap"),
     materials,
-    navigation: [...new Map(navigation.map((n) => [n.href, n])).values()].slice(
-      0,
-      60,
+    navigation: cap(
+      [...new Map(navigation.map((n) => [n.href, n])).values()],
+      400,
+      "navigation cap",
     ),
+    coverageReasons: [...new Set(coverageReasons)],
   };
 }

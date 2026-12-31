@@ -58,21 +58,22 @@ export function termConfirmed(text, cfg) {
     ),
   ];
   if (!matches.length && !shortTerms.length) return null;
+  const portalStart = cfg.portalStart || cfg.start;
   const season =
-    +cfg.start.slice(5, 7) <= 4
+    +portalStart.slice(5, 7) <= 4
       ? "winter"
-      : +cfg.start.slice(5, 7) <= 8
+      : +portalStart.slice(5, 7) <= 8
         ? "summer"
         : "fall";
   return (
     shortTerms.every(
       (m) =>
-        "20" + m[2] === cfg.start.slice(0, 4) &&
+        "20" + m[2] === portalStart.slice(0, 4) &&
         (m[1].toUpperCase() === "F" ? "fall" : "winter") === season,
     ) &&
     matches.every(
       (m) =>
-        (m[2] || m[3]) === cfg.start.slice(0, 4) &&
+        (m[2] || m[3]) === portalStart.slice(0, 4) &&
         (season === "summer"
           ? /spring|summer/i.test(m[1] || m[4])
           : (m[1] || m[4]).toLowerCase() === season),
@@ -396,7 +397,6 @@ function mosaic(table, cfg, context, confirmed) {
         end: b,
         room,
       });
-      if (out.length >= 400) return out;
     }
   }
   return out;
@@ -436,7 +436,7 @@ export function discoverPage(page, cfg, source) {
       )
         push(item.title);
     }
-  return [...new Set(result)].slice(0, 16);
+  return [...new Set(result)];
 }
 export function parsePage(page, cfg, source) {
   if (!page || page.status !== "visible") return [];
@@ -567,6 +567,7 @@ export function parsePage(page, cfg, source) {
         title,
         type,
         sourceId: stableId(c, type, title),
+        identityConfidence: /** @type {"text"} */ ("text"),
         date: due.date,
         time: due.time,
         assigned: release?.date,
@@ -611,6 +612,7 @@ export function parsePage(page, cfg, source) {
         title,
         type,
         sourceId: stableId(c, type, title),
+        identityConfidence: /** @type {"text"} */ ("text"),
         date: due.date,
         time: due.time,
         assigned:
@@ -634,9 +636,10 @@ export function parsePage(page, cfg, source) {
         course: context,
         title,
         type,
-        sourceId: stableId(context, type, title),
+        sourceId: stableId(context, type, url),
+        identityConfidence: /** @type {"portal"} */ ("portal"),
         url,
       });
     }
-  return out.slice(0, 400);
+  return out;
 }

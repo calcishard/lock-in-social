@@ -44,6 +44,9 @@ export type Item = {
   room?: string;
   end?: string;
   external?: string;
+  providerRecordId?: string;
+  providerConfidence?: "portal" | "text";
+  providerAliases?: string[];
   score?: string;
   checkedAt?: string;
   series?: string;
@@ -76,6 +79,10 @@ export type Data = {
   rooms?: string[];
   solo?: import("@/app/planner/solo-timer").SoloSession;
   courseIds?: string[];
+  semesterId?: string;
+  syncConfigVersion?: number;
+  portalTerm?: string;
+  companionSources?: import("@/app/sync/companion-contract").SourceStates;
   practice?: Question[];
   attempts?: Attempt[];
   sync?: string;

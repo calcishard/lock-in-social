@@ -18,6 +18,9 @@ type Saved = {
   tables?: Data["tables"];
   solo?: Data["solo"];
   courseIds?: Data["courseIds"];
+  semesterId?: string;
+  syncConfigVersion?: number;
+  portalTerm?: string;
 };
 
 // The database remains authoritative. Revision notifications contain no planner data.
@@ -211,6 +214,9 @@ export function usePlanner() {
           tables: saved.tables,
           solo: saved.solo,
           courseIds: saved.courseIds,
+          semesterId: saved.semesterId,
+          syncConfigVersion: saved.syncConfigVersion,
+          portalTerm: saved.portalTerm,
         };
         const queued: Data = pending.current || value;
         adoptSnapshot({ revision: saved.revision, data: canonical });
@@ -223,6 +229,9 @@ export function usePlanner() {
                 tables: saved.tables,
                 solo: saved.solo,
                 courseIds: saved.courseIds,
+                semesterId: saved.semesterId,
+                syncConfigVersion: saved.syncConfigVersion,
+                portalTerm: saved.portalTerm,
               };
         set(pending.current || canonical);
         channel.current?.postMessage({ revision: saved.revision });

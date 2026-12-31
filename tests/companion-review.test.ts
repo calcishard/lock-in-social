@@ -84,8 +84,13 @@ test("initial scans stage valid records without adding courses or work; approval
   assert.deepEqual(first.data.items, []);
   assert.deepEqual(first.data.courses, []);
   assert.equal(first.receipts[0].pending, 1);
-  assert.throws(() =>
-    approveCompanion(first.data, first.data.companionDraft!.id, [], []),
+  assert.ok(
+    approveCompanion(
+      first.data,
+      first.data.companionDraft!.id,
+      [],
+      [],
+    ).data.courses.includes("COMPSCI 1DM3"),
   );
   const second = stageCompanion(first.data, [child]);
   const final = stageCompanion(second.data, [avenue]);
@@ -105,7 +110,13 @@ test("initial scans stage valid records without adding courses or work; approval
     final.data,
     draft.id,
     ["WHMIS 1A00", "ENGINEER 1EE0"],
-    [reviewKey(material)],
+    [
+      reviewKey(
+        draft.reports
+          .find((r) => r.source === "Avenue")!
+          .items.find((i) => i.title === material.title)!,
+      ),
+    ],
   );
   assert.ok(valid(result.data));
   assert.deepEqual(result.data.courses, ["COMPSCI 1DM3"]);
@@ -164,7 +175,15 @@ test("review filters invalid records and retains last readable scan if authentic
     { source: "Avenue", outcome: "sign_in", items: [] },
   ]);
   assert.equal(b.data.companionDraft!.reports[0].items.length, 1);
-  assert.equal(b.changed, false);
+  assert.equal(b.changed, true);
+  assert.equal(
+    b.data.companionSources?.Avenue?.currentAttempt?.outcome,
+    "sign_in",
+  );
+  assert.equal(
+    b.data.companionSources?.Avenue?.lastUsable?.at,
+    a.data.companionSources?.Avenue?.lastUsable?.at,
+  );
 });
 
 test("confirmed material-only listings can use a course previously discovered on Mosaic", () => {

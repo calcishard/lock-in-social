@@ -45,6 +45,9 @@ export async function PUT(req: Request) {
   const data = body.patch ? applyDelta(old.data, body.patch) : body.data;
   if (!data || !valid(data)) return json(null, 400);
   data.companionDraft = old.data.companionDraft;
+  data.companionSources = old.data.companionSources;
+  data.semesterId = old.data.semesterId;
+  data.syncConfigVersion = old.data.syncConfigVersion;
   data.companionReviewed = old.data.companionReviewed;
   // Course rows are append-only, so stable IDs and existing logs remain meaningful.
   if (data.courses.length < old.data.courses.length) return json(null, 400);
@@ -59,6 +62,9 @@ export async function PUT(req: Request) {
     return json(null, 403);
   for (const i of data.items) {
     const saved = byId.get(i.id);
+    i.providerRecordId = saved?.providerRecordId;
+    i.providerConfidence = saved?.providerConfidence;
+    i.providerAliases = saved?.providerAliases;
     if (
       saved?.type === "Class" &&
       saved.status === "Attended" &&
@@ -101,6 +107,9 @@ export async function PUT(req: Request) {
         tables: data.tables,
         solo: data.solo,
         courseIds: data.courseIds,
+        semesterId: data.semesterId,
+        syncConfigVersion: data.syncConfigVersion,
+        portalTerm: data.portalTerm,
       })
     : json(null, 409);
 }
@@ -118,6 +127,7 @@ export async function POST(req: Request) {
     action?: string;
     confirm?: string;
     term?: string;
+    portalTerm?: string;
     start?: string;
     finish?: string;
     zone?: string;
@@ -131,6 +141,7 @@ export async function POST(req: Request) {
   const next: Data = {
     ...structuredClone(empty),
     term: body.term ?? "",
+    portalTerm: body.portalTerm,
     start: body.start ?? "",
     finish: body.finish ?? "",
     zone: body.zone ?? old.data.zone,

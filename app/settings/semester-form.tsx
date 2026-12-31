@@ -3,6 +3,7 @@ import { post } from "@/app/client";
 import { add, days, todayISO } from "@/app/dates";
 import { type Data } from "@/app/model";
 import type { SaveState } from "@/app/planner/use-planner";
+import { defaultPortalTerm } from "@/app/sync/companion-contract";
 import { defaultTimes } from "@/app/planner/study-plan";
 import type { Viewer } from "@/app/social/use-friends";
 import { Plus, X } from "lucide-react";
@@ -28,9 +29,7 @@ export function SettingsForm({
   const [msg, note] = useState("");
   const [automatic, setAutomatic] = useState(data.autoCourses ?? first);
   const [resetting, setResetting] = useState(false);
-  const initialZone = data.start
-    ? data.zone
-    : Intl.DateTimeFormat().resolvedOptions().timeZone;
+  const initialZone = data.start ? data.zone : "America/Toronto";
   const zones = useMemo(
     () =>
       Array.from(
@@ -40,6 +39,7 @@ export function SettingsForm({
   );
   const [start, begin] = useState(() => data.start || todayISO(initialZone));
   const [end, finish] = useState(data.finish || add(start, 120));
+  const [portalTerm, setPortalTerm] = useState(data.portalTerm || "");
   return (
     <section className="card formCard">
       <header>
@@ -93,6 +93,7 @@ export function SettingsForm({
             autoCourses: automatic,
             names,
             term: val("term"),
+            portalTerm: portalTerm || defaultPortalTerm(start),
             school: val("school"),
             zone: val("zone"),
             start,
@@ -107,6 +108,27 @@ export function SettingsForm({
         }}
       >
         <fieldset disabled={saving || resetting}>
+          <label>
+            McMaster portal term
+            <select
+              value={portalTerm || defaultPortalTerm(start)}
+              onChange={(e) => setPortalTerm(e.target.value)}
+            >
+              {[
+                ...new Set([
+                  portalTerm || defaultPortalTerm(start),
+                  ...Array.from(
+                    { length: 3 },
+                    (_, i) => Number(start.slice(0, 4)) + i - 1,
+                  ).flatMap((y) =>
+                    ["Winter", "Spring/Summer", "Fall"].map((t) => y + " " + t),
+                  ),
+                ]),
+              ].map((t) => (
+                <option key={t}>{t}</option>
+              ))}
+            </select>
+          </label>
           <div className="pair">
             <label>
               Term name
@@ -317,6 +339,7 @@ export function SettingsForm({
                   await post("semester", {
                     action: "reset",
                     confirm: "RESET",
+                    portalTerm: portalTerm || defaultPortalTerm(start),
                     term: String(f.get("term") || "").trim(),
                     school: String(f.get("school") || ""),
                     zone: String(f.get("zone") || ""),

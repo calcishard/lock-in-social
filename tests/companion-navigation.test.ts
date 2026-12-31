@@ -349,3 +349,94 @@ test("Winter roster imports classic and modern materials even when all dated lis
     Reflect.deleteProperty(globalThis, "chrome");
   }
 });
+
+test("nine ChildsMath course listings can all be visited and interrupted scans rotate", async () => {
+  const { followPortal } = await import("../extension/worker.js");
+  const codes = Array.from(
+    { length: 9 },
+    (_, i) => "MATH 1" + String.fromCharCode(65 + i) + "A3",
+  );
+  const navigation = codes.map((code, i) => ({
+    title: code + " W27",
+    href:
+      "https://www.childsmath.ca/childsa/forms/c" +
+      i +
+      "Stuff/student_admin.php",
+    courseHome: true,
+  }));
+  const roster = {
+    status: "visible",
+    pageKind: "roster",
+    title: "ChildsMath",
+    navigation,
+    headings: [],
+  };
+  const tabs = new Map<number, string>();
+  const seen: string[] = [];
+  let id = 0;
+  const originalNow = Date.now;
+  let now = 1000;
+  Date.now = () => now;
+  Object.defineProperty(globalThis, "chrome", {
+    configurable: true,
+    value: {
+      tabs: {
+        async create({ url }: { url: string }) {
+          tabs.set(++id, url);
+          seen.push(url);
+          now += 100;
+          return { id };
+        },
+        async get(id: number) {
+          return { id, status: "complete", url: tabs.get(id) };
+        },
+        async remove(id: number) {
+          tabs.delete(id);
+        },
+      },
+      scripting: {
+        async executeScript({ target }: { target: { tabId: number } }) {
+          const url = tabs.get(target.tabId);
+          const i = navigation.findIndex((n) => n.href === url);
+          return [
+            {
+              result: {
+                status: "visible",
+                pageKind: "course",
+                title: "Student Admin Page",
+                headings: [codes[i] + " W27"],
+                navigation: [],
+              },
+            },
+          ];
+        },
+      },
+    },
+  });
+  try {
+    const cfg = {
+      courses: codes,
+      start: "2027-01-04",
+      finish: "2027-04-30",
+      discover: true,
+      scanOffset: 0,
+      scanProgress: undefined as any,
+    };
+    await followPortal([roster], cfg, "ChildsMath", new Set(), now + 10000);
+    assert.equal(new Set(seen).size, 9);
+    seen.length = 0;
+    const partial = [roster];
+    await followPortal(partial, cfg, "ChildsMath", new Set(), now + 350);
+    assert.ok(cfg.scanProgress.remaining > 0);
+    assert.ok(cfg.scanProgress.nextOffset > 0);
+    assert.ok(partial.some((p) => (p as any).failure === "scan_limit"));
+    const prior = new Set(seen);
+    cfg.scanOffset = cfg.scanProgress.nextOffset;
+    await followPortal([roster], cfg, "ChildsMath", new Set(), now + 10000);
+    assert.ok(seen.some((url) => !prior.has(url)));
+    assert.equal(new Set(seen).size, 9);
+  } finally {
+    Date.now = originalNow;
+    Reflect.deleteProperty(globalThis, "chrome");
+  }
+});

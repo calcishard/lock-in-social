@@ -1,10 +1,10 @@
-import { excludedCourse, itemKey } from "@/app/sync/exclusions";
+import { excludedCourse, itemKey, legacyItemKey } from "@/app/sync/exclusions";
 import { isWork, type Data, type Item } from "@/app/model";
 
 export const clean = (s: string) =>
   s.toLowerCase().replace(/[^\p{L}\p{N}]/gu, "");
 export const changeKey = (i: Item) =>
-  JSON.stringify([i.external, i.date, i.time, i.end]);
+  JSON.stringify([i.providerRecordId || i.external, i.date, i.time, i.end]);
 export function merge(
   data: Data,
   input: Item[],
@@ -46,7 +46,8 @@ export function merge(
       !force &&
       (excludedCourse(data, catalog[i.c]) ||
         (i.external && skipped.has(i.external)) ||
-        blocked.has(itemKey(catalog[i.c], i)))
+        blocked.has(itemKey(catalog[i.c], i)) ||
+        blocked.has(legacyItemKey(catalog[i.c], i)))
     )
       continue;
     const title = clean(i.title);
@@ -54,6 +55,12 @@ export function merge(
     const index =
       candidates.find((position) => {
         const old = items[position];
+        if (i.providerRecordId)
+          return (
+            old.providerRecordId === i.providerRecordId ||
+            (!old.providerRecordId && old.id === i.id)
+          );
+        if (old.providerRecordId && old.external !== i.external) return false;
         if (i.external) {
           if (
             old.external === i.external ||
@@ -83,7 +90,11 @@ export function merge(
       ((i.time || i.external === old.external) && i.time !== old.time) ||
       (i.end && i.end !== old.end);
     const prev = conflicts.findIndex(
-      (q) => q.oldId === old.id && q.incoming.external === i.external,
+      (q) =>
+        q.oldId === old.id &&
+        ((q.incoming.providerRecordId || q.incoming.external) ===
+          (i.providerRecordId || i.external) ||
+          (!q.incoming.providerRecordId && q.incoming.external === i.external)),
     );
     const removeConflict = () => {
       if (prev >= 0) {
@@ -91,12 +102,36 @@ export function merge(
         conflictsChanged = true;
       }
     };
+    const identity =
+      i.providerRecordId && !old.providerRecordId
+        ? {
+            providerRecordId: i.providerRecordId,
+            providerConfidence: i.providerConfidence,
+            providerAliases: [
+              ...new Set([
+                ...(old.providerAliases || []),
+                ...(old.external ? [old.external] : []),
+              ]),
+            ],
+          }
+        : {};
     if (old.status === "Attended" || old.status === "Completed") {
+      if (identity.providerRecordId) {
+        items[index] = { ...old, ...identity };
+        updated++;
+      }
       removeConflict();
       continue;
     }
     if (changed && i.date) {
-      if (old.ignoredChange === changeKey(i)) {
+      if (identity.providerRecordId) {
+        items[index] = { ...old, ...identity };
+        updated++;
+      }
+      if (
+        old.ignoredChange === changeKey(i) ||
+        old.ignoredChange === changeKey({ ...i, providerRecordId: undefined })
+      ) {
         removeConflict();
         continue;
       }
@@ -125,7 +160,8 @@ export function merge(
       i.source === "ChildsMath" && i.external && old.external === i.external;
     const next = {
       ...old,
-      ...(sameChild ? { title: i.title } : {}),
+      ...identity,
+      ...(sameChild || i.providerRecordId ? { title: i.title } : {}),
       ...(i.source === "ChildsMath" && !old.source ? { source: i.source } : {}),
       date: i.date || old.date,
       time:
@@ -135,10 +171,12 @@ export function merge(
           : old.time),
       end: i.end || old.end,
       room: i.room || old.room,
-      url: i.url || old.url,
+      url: i.providerRecordId ? old.url || i.url : i.url || old.url,
       weight: i.weight || old.weight,
       notes: old.notes || i.notes,
-      external: i.external || old.external,
+      external: i.providerRecordId
+        ? old.external || i.external
+        : i.external || old.external,
       assigned: i.sourceKey ? i.assigned : old.assigned,
     };
     if ((Object.keys(next) as (keyof Item)[]).some((k) => next[k] !== old[k])) {

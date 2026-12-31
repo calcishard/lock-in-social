@@ -20,12 +20,34 @@ export function CompanionReview({
 }) {
   const draft = data.companionDraft;
   if (!draft || draft.term !== semesterKey(data)) return null;
-  return <Review draft={draft} refresh={refresh} />;
+  if (draft.configVersion !== data.syncConfigVersion)
+    return (
+      <section className="card">
+        <p>
+          Semester settings changed. Run Companion sync again before approving
+          this preview.
+        </p>
+      </section>
+    );
+  return <Review data={data} draft={draft} refresh={refresh} />;
 }
 
-function Review({ draft, refresh }: { draft: Draft; refresh: () => void }) {
-  const codes = reviewCourses(draft);
-  const allRows = draft.reports.flatMap((r) =>
+function Review({
+  data,
+  draft,
+  refresh,
+}: {
+  data: Data;
+  draft: Draft;
+  refresh: () => void;
+}) {
+  const available = draft.reports.filter(
+    (r) => r.outcome === "partial" && (r.items.length || r.courses?.length),
+  );
+  const [sourceChoices, setSources] = useState<Record<string, boolean>>({});
+  const selected = available.filter((r) => sourceChoices[r.source] !== false);
+  const codes = reviewCourses({ ...draft, reports: selected });
+  const allRows = selected.flatMap((r) =>
     r.items.map((row) => ({ ...row, portal: r.source })),
   );
   const [courseChoices, setCourses] = useState<Record<string, boolean>>({});
@@ -37,13 +59,15 @@ function Review({ draft, refresh }: { draft: Draft; refresh: () => void }) {
   const count = allRows.filter(
     (i) => courseOn(i.course) && itemOn(reviewKey(i)),
   ).length;
-  const done = draft.reports.length === sources.length;
+  const done = selected.length > 0;
+  const countCourses = new Set([...data.courses, ...codes.filter(courseOn)])
+    .size;
   return (
     <section className="card importReview" aria-label="Review first import">
       <header>
-        <h2>Review your first import</h2>
+        <h2>Review imported courses</h2>
         <small>
-          {draft.reports.length}/{sources.length} portals checked
+          {available.length}/{sources.length} usable sources
         </small>
       </header>
       <p>
@@ -51,6 +75,37 @@ function Review({ draft, refresh }: { draft: Draft; refresh: () => void }) {
         excluded from automatic sync. Zero-unit McMaster courses are unchecked
         by default; you can include them if you want.
       </p>
+      <div>
+        {sources.map((source) => {
+          const status = data.companionSources?.[source];
+          const usable = available.some((r) => r.source === source);
+          return (
+            <label className="checkline" key={source}>
+              <input
+                type="checkbox"
+                disabled={!usable}
+                checked={usable && sourceChoices[source] !== false}
+                onChange={(e) =>
+                  setSources((v) => ({ ...v, [source]: e.target.checked }))
+                }
+              />
+              <span>
+                <strong>{source}</strong>
+                <small>
+                  {status?.currentAttempt?.outcome || "Not checked"}
+                  {status?.lastUsable?.at
+                    ? " · Last usable " +
+                      new Date(status.lastUsable.at).toLocaleString()
+                    : ""}
+                  {status?.currentAttempt?.coverage?.complete === false
+                    ? " · Incomplete coverage"
+                    : ""}
+                </small>
+              </span>
+            </label>
+          );
+        })}
+      </div>
       <div className="actions">
         <button
           className="ghost"
@@ -136,6 +191,15 @@ function Review({ draft, refresh }: { draft: Draft; refresh: () => void }) {
                       <strong>{i.title}</strong>
                       <small>
                         {i.type} · {i.portal}
+                        {i.identityConfidence === "text"
+                          ? " · Title match"
+                          : ""}
+                        {i.url && (
+                          <a href={i.url} target="_blank" rel="noreferrer">
+                            {" "}
+                            · Open source
+                          </a>
+                        )}
                         {i.date
                           ? " · " + i.date + " " + clock(i.time || "")
                           : ""}
@@ -149,6 +213,12 @@ function Review({ draft, refresh }: { draft: Draft; refresh: () => void }) {
           </div>
         );
       })}
+      {new Set(allRows.map(reviewKey)).size < allRows.length && (
+        <p role="alert">
+          Conflicting observations share a provider identity. Retry the source
+          or exclude that record before confirming.
+        </p>
+      )}
       <p className="hint">
         {draft.reports
           .map(
@@ -163,11 +233,7 @@ function Review({ draft, refresh }: { draft: Draft; refresh: () => void }) {
           )
           .join(" · ")}
       </p>
-      {!done && (
-        <p role="status">
-          Waiting for the other portals. Keep the extension running.
-        </p>
-      )}
+      {!done && <p role="status">Select at least one usable source.</p>}
       {done && draft.reports.some((r) => r.outcome !== "partial") && (
         <p className="hint">
           Some portals were unavailable. You can sync again before confirming,
@@ -176,7 +242,7 @@ function Review({ draft, refresh }: { draft: Draft; refresh: () => void }) {
       )}
       <button
         className="primary"
-        disabled={busy || !done}
+        disabled={busy || !done || countCourses > 16}
         onClick={async () => {
           setBusy(true);
           setMessage("");
@@ -184,6 +250,12 @@ function Review({ draft, refresh }: { draft: Draft; refresh: () => void }) {
             await post("companion", {
               action: "approve",
               draftId: draft.id,
+              semesterId: data.semesterId,
+              syncConfigVersion: data.syncConfigVersion,
+              selectedSources: selected.map((r) => r.source),
+              includeZero: codes.filter(
+                (c) => isZeroUnitCourse(c) && courseChoices[c] === true,
+              ),
               omitCourses: codes.filter((c) => !courseOn(c)),
               omitItems: [
                 ...new Set(
@@ -210,6 +282,9 @@ function Review({ draft, refresh }: { draft: Draft; refresh: () => void }) {
             count +
             " records"}
       </button>
+      {countCourses > 16 && (
+        <p role="alert">Select at most 16 active courses.</p>
+      )}
       {message && <p role="alert">{message}</p>}
     </section>
   );

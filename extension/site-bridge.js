@@ -7,7 +7,12 @@ export async function siteRequest(action, body, handle) {
     const appearance = action === "appearance";
     const read = action === "get" || appearance;
     const response = await fetch(
-      appearance ? "/api/appearance" : "/api/companion",
+      appearance
+        ? "/api/appearance"
+        : "/api/companion" +
+            (action === "get" && body?.device
+              ? "?device=" + encodeURIComponent(body.device)
+              : ""),
       {
         method: read ? "GET" : "POST",
         credentials: "same-origin",

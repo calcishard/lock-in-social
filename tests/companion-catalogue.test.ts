@@ -190,6 +190,8 @@ test("all 1,336 distinct public catalogue course codes survive roster, assignmen
       draft.data.companionDraft!.id,
       [],
       [],
+      undefined,
+      isZeroUnitCourse(code) ? [code] : [],
     );
     assert.deepEqual(result.data.courses, [code], code + " persistence");
     assert.equal(result.data.items.length, 3, code + " persistence");

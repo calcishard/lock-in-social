@@ -4,6 +4,11 @@ import { readFileSync } from "node:fs";
 import { DatabaseSync } from "node:sqlite";
 import { empty, type Data, type Item } from "@/app/model";
 import { ingestCompanion, type Report } from "@/app/sync/companion";
+import {
+  initializeContract,
+  configSignature,
+} from "@/app/sync/companion-contract";
+import { acceptBatch } from "@/app/sync/companion-batches";
 import { collectVisible } from "../extension/collector.js";
 
 const A = "https://avenue.cllmcmaster.ca";
@@ -109,7 +114,12 @@ function snapshot(): Data {
 }
 
 test("paired browser automatically checks new portal work with all tabs closed", async () => {
-  const initial = snapshot();
+  const legacy = snapshot();
+  // Model data persisted before protocol 2; those rows had only external IDs.
+  legacy.items = legacy.items.map(
+    ({ providerRecordId, providerAliases, providerConfidence, ...i }) => i,
+  );
+  const initial = initializeContract(legacy);
   const db = new DatabaseSync(":memory:");
   db.exec("CREATE TABLE planner (data TEXT NOT NULL)");
   db.prepare("INSERT INTO planner VALUES (?)").run(JSON.stringify(initial));
@@ -157,6 +167,7 @@ test("paired browser automatically checks new portal work with all tabs closed",
   const due = (i: Item) => i.date + (i.time ? " " + i.time : "");
   let childHasImportantDates = true;
   let mosaicSignedIn = false;
+  let loseMiddleAck = false;
   async function collect(url: string, source: string, expand: boolean) {
     const u = new URL(url);
     const path = u.pathname;
@@ -361,6 +372,9 @@ test("paired browser automatically checks new portal work with all tabs closed",
                   ok: true,
                   payload: {
                     handle: "synthetic",
+                    protocol: 2,
+                    semesterId: read().semesterId,
+                    syncConfigVersion: read().syncConfigVersion,
                     courses: read().courses,
                     start: initial.start,
                     finish: initial.finish,
@@ -372,11 +386,24 @@ test("paired browser automatically checks new portal work with all tabs closed",
             ];
           if (action === "pair") return [{ result: { ok: true } }];
           assert.equal(action, "sync");
-          const result = ingestCompanion(read(), payload.reports as Report[]);
+          const previous = read();
+          const accepted = acceptBatch(previous, payload.device, payload.batch);
+          const result = { ...accepted, receipts: [accepted.receipt] };
+          if (configSignature(previous) !== configSignature(result.data))
+            result.data.syncConfigVersion =
+              (previous.syncConfigVersion || 1) + 1;
           db.prepare("UPDATE planner SET data = ?").run(
             JSON.stringify(result.data),
           );
           receipts.push(...result.receipts);
+          if (
+            loseMiddleAck &&
+            payload.batch.source === "Avenue" &&
+            payload.batch.sequence === 1
+          ) {
+            loseMiddleAck = false;
+            return [{ result: { ok: false, status: 0, payload: null } }];
+          }
           return [
             { result: { ok: true, payload: { receipts: result.receipts } } },
           ];
@@ -426,6 +453,8 @@ test("paired browser automatically checks new portal work with all tabs closed",
     tabs.clear(); // user closes planner and all portal tabs, leaving Chrome running
     assert.equal((await message("theme")).theme, "Violet");
     assert.equal(tabs.size, 0);
+    storage.scope = "synthetic:" + storage.device + ":" + initial.semesterId;
+    storage.configVersion = initial.syncConfigVersion;
     storage.last = {
       Avenue: clockStart,
       ChildsMath: clockStart,
@@ -471,7 +500,12 @@ test("paired browser automatically checks new portal work with all tabs closed",
     );
     assert.equal(read().items.length, initial.items.length + 2);
     assert.deepEqual(
-      read().items.filter((i) => initial.items.some((o) => o.id === i.id)),
+      read()
+        .items.filter((i) => initial.items.some((o) => o.id === i.id))
+        .map(
+          ({ providerRecordId, providerAliases, providerConfidence, ...i }) =>
+            i,
+        ),
       initial.items,
     );
     assert.equal(tabs.size, 0);
@@ -527,6 +561,18 @@ test("paired browser automatically checks new portal work with all tabs closed",
     assert.ok(recovered.some((r) => r.source === "Mosaic"));
     assert.equal(storage.last.Mosaic, clockStart + 270 * minute);
     assert.equal(tabs.size, 0);
+    const beforeBatch = read().items.length;
+    for (let i = 0; i < 801; i++)
+      add("Avenue", "COMPSCI 1MD3", "Batch assignment " + i);
+    loseMiddleAck = true;
+    await tick(300);
+    assert.equal(read().items.length, beforeBatch);
+    assert.equal(storage.pendingBatches.Avenue[0].sequence, 1);
+    const scanId = storage.pendingBatches.Avenue[0].scanId;
+    await tick(330);
+    assert.equal(storage.pendingBatches.Avenue.length, 0);
+    assert.equal(read().items.length, beforeBatch + 801);
+    assert.equal(read().companionSources?.Avenue?.scan?.id, scanId);
     await message("settings", { automatic: false, follow: true });
     assert.equal(scheduled, false);
     // If a stale alarm event arrives after disabling, no request may occur.

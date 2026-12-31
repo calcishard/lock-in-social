@@ -1,6 +1,12 @@
 import { validPortalQuery } from "@/extension/portal-link";
 import { isCourseCode } from "@/extension/course-code";
-import { excludedCourse, itemKey } from "@/app/sync/exclusions";
+import {
+  providerIdentity,
+  identityConfidence,
+  stableCourseId,
+  type Coverage,
+} from "./companion-contract";
+import { excludedCourse, itemKey, legacyItemKey } from "@/app/sync/exclusions";
 import { defaultTimes } from "@/app/planner/study-plan";
 import { type Data, type Item, isWork, validTermDate } from "@/app/model";
 import { normalize, type CourseRecord } from "@/app/sync/imports";
@@ -15,6 +21,7 @@ export type Report = {
   outcome: Outcome;
   items: CourseRecord[];
   courses?: string[];
+  coverage?: Coverage;
 };
 export type Receipt = {
   source: Source;
@@ -27,6 +34,15 @@ export type Receipt = {
   skipped: number;
   at: string;
   pending?: number;
+  coverage?: Coverage;
+  scanId?: string;
+  sequence?: number;
+  final?: boolean;
+  conflicts?: number;
+  rejected?: number;
+  excluded?: number;
+  unchanged?: number;
+  duplicates?: number;
 };
 
 const host: Record<Source, string[]> = {
@@ -129,33 +145,41 @@ export function validated(raw: CourseRecord, source: Source, data: Data): Item {
     },
     data,
   );
-  // Match an already imported entry only if the candidate is unambiguous.
-  // Preserve established external identity and richer links.
+  item.providerRecordId = providerIdentity(data, source, { ...raw, url });
+  item.providerConfidence = identityConfidence(source, { ...raw, url });
+  // Only a unique, unclaimed legacy record can adopt a provider identity.
   const old = data.items.filter(
     (i) =>
       i.c === c &&
       i.type === item.type &&
-      (i.external === item.external ||
-        (clean(i.title) === clean(item.title) &&
-          (item.type !== "Class" || i.date === item.date))),
+      (i.providerRecordId === item.providerRecordId ||
+        (!i.providerRecordId &&
+          ((i.external === item.external &&
+            (!i.url || !item.url || i.url === item.url)) ||
+            (i.url && i.url === item.url) ||
+            (i.source === item.source &&
+              clean(i.title) === clean(item.title) &&
+              (item.type !== "Class" || i.date === item.date) &&
+              (!i.url || !item.url || i.url === item.url))))),
   );
-  if (old.length > 1) throw Error("Ambiguous duplicate");
-  if (old.length === 1 && old[0].date === item.date && !item.time)
-    item.time = old[0].time;
-  if (old.length === 1 && old[0].external !== item.external) {
-    if (old[0].external) item.external = old[0].external;
-    if (old[0].url) item.url = old[0].url;
+  if (old.length === 1) {
+    item.id = old[0].id;
+    if (old[0].date === item.date && !item.time) item.time = old[0].time;
   }
   return item;
 }
 
-export function addDiscoveredCourse(data: Data, code: string): Data {
+export function addDiscoveredCourse(
+  data: Data,
+  code: string,
+  preview = false,
+): Data {
   if (
     !data.autoCourses ||
     typeof code !== "string" ||
     !isCourseCode(code) ||
     excludedCourse(data, code) ||
-    data.courses.length >= 16 ||
+    (!preview && data.courses.length >= 16) ||
     data.courses.some(
       (c) => c.toUpperCase().replace(/\s+/g, "") === code.replace(/\s+/g, ""),
     )
@@ -165,6 +189,10 @@ export function addDiscoveredCourse(data: Data, code: string): Data {
   return {
     ...data,
     courses,
+    courseIds: [
+      ...data.courses.map((c) => stableCourseId(data, c)),
+      stableCourseId(data, code),
+    ],
     names: [...data.names, ""],
     times: defaultTimes(courses.length, data.goal).map((t, i) =>
       data.customTimes ? data.times[i] || t : t,
@@ -173,7 +201,7 @@ export function addDiscoveredCourse(data: Data, code: string): Data {
   };
 }
 export function ingestCompanion(data: Data, reports: Report[]) {
-  validateReports(reports);
+  validateReports(reports, 10000);
   const receipts: Receipt[] = [];
   let next = data,
     changed = false;
@@ -182,9 +210,19 @@ export function ingestCompanion(data: Data, reports: Report[]) {
     for (const code of report.courses || [])
       next = addDiscoveredCourse(next, code);
     const rows = new Map<string, Item | null>();
-    let skipped = 0;
+    let skipped = 0,
+      rejected = 0,
+      excluded = 0,
+      duplicates = 0;
     for (const raw of report.items) {
       try {
+        if (
+          excludedCourse(next, raw.course) ||
+          next.excluded?.includes(next.courses.indexOf(raw.course))
+        ) {
+          excluded++;
+          continue;
+        }
         // A new course is only staged for a fully valid, in-term dated record.
         // Undated materials cannot independently create courses.
         const candidate =
@@ -194,13 +232,15 @@ export function ingestCompanion(data: Data, reports: Report[]) {
         const item = validated(raw, report.source, candidate);
         if (
           candidate.blockedItems?.includes(itemKey(raw.course, item)) ||
+          candidate.blockedItems?.includes(legacyItemKey(raw.course, item)) ||
           (item.external && candidate.skipIds?.includes(item.external))
         ) {
           skipped++;
+          excluded++;
           continue;
         }
         next = candidate;
-        const id = item.external!;
+        const id = item.providerRecordId!;
         const old = rows.get(id);
         if (
           old === null ||
@@ -212,14 +252,22 @@ export function ingestCompanion(data: Data, reports: Report[]) {
         ) {
           rows.set(id, null);
           skipped++;
-        } else rows.set(id, item);
+        } else {
+          if (old) duplicates++;
+          rows.set(id, item);
+        }
       } catch {
         skipped++;
+        rejected++;
       }
     }
     const coursesAdded = next.courses.length - beforeCount;
     if (coursesAdded) changed = true;
     const items = [...rows.values()].filter((x): x is Item => !!x);
+    const claims = new Map<string, number>();
+    for (const i of items) claims.set(i.id, (claims.get(i.id) || 0) + 1);
+    for (const i of items)
+      if ((claims.get(i.id) || 0) > 1) i.id = crypto.randomUUID();
     const result = merge(next, items);
     const { added, updated, held } = result;
     if (result.changed) {
@@ -243,14 +291,20 @@ export function ingestCompanion(data: Data, reports: Report[]) {
       added,
       updated,
       held,
-      skipped,
+      skipped: report.items.length - items.length,
+      excluded,
+      rejected,
+      duplicates,
+      unchanged: Math.max(0, items.length - added - updated - held),
+      conflicts: [...rows.values()].filter((i) => i === null).length,
+      coverage: report.coverage,
       at: new Date().toISOString(),
     });
   }
   return { data: next, changed, receipts };
 }
 
-export function validateReports(reports: Report[]) {
+export function validateReports(reports: Report[], maxRows = 400) {
   if (
     !Array.isArray(reports) ||
     reports.length > 3 ||
@@ -264,10 +318,10 @@ export function validateReports(reports: Report[]) {
         report.outcome,
       ) ||
       !Array.isArray(report.items) ||
-      report.items.length > 400 ||
+      report.items.length > maxRows ||
       (report.courses !== undefined &&
         (!Array.isArray(report.courses) ||
-          report.courses.length > 16 ||
+          report.courses.length > 400 ||
           !report.courses.every(
             (c) => typeof c === "string" && isCourseCode(c),
           ))) ||

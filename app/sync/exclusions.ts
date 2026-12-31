@@ -5,6 +5,13 @@ export const courseKey = (code: string) =>
 // Class occurrences are independent; coursework identity survives deadline changes.
 export function itemKey(
   code: string,
+  item: Pick<Item, "type" | "title"> &
+    Partial<Pick<Item, "date" | "time" | "providerRecordId">>,
+) {
+  return item.providerRecordId || legacyItemKey(code, item);
+}
+export function legacyItemKey(
+  code: string,
   item: Pick<Item, "type" | "title"> & Partial<Pick<Item, "date" | "time">>,
 ) {
   return JSON.stringify([
@@ -29,7 +36,9 @@ export function removeItems(data: Data, ids: string[]): Data {
     skipIds: [
       ...new Set([
         ...(data.skipIds || []),
-        ...items.flatMap((i) => (i.external ? [i.external] : [])),
+        ...items.flatMap((i) =>
+          i.external && !i.providerRecordId ? [i.external] : [],
+        ),
       ]),
     ],
     blockedItems: [

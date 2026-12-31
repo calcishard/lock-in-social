@@ -93,6 +93,7 @@ function verifyDecisions(base: Data, draft: Data, remote: Data) {
 
 export function reconcile(base: Data, draft: Data, remote: Data): Data | null {
   try {
+    if (base.semesterId && base.semesterId !== remote.semesterId) throw overlap;
     verifyDecisions(base, draft, remote);
     // Indexed data cannot safely be merged across unrelated course layouts.
     const courseLayout = choose(base.courses, draft.courses, remote.courses);
@@ -112,6 +113,11 @@ export function reconcile(base: Data, draft: Data, remote: Data): Data | null {
       rooms: _br,
       solo: _bs,
       courseIds: _bc,
+      semesterId: _bi,
+      syncConfigVersion: _bv,
+      companionSources: _bu,
+      companionDraft: _bd,
+      companionReviewed: _brv,
       ...b
     } = base;
     const {
@@ -123,6 +129,11 @@ export function reconcile(base: Data, draft: Data, remote: Data): Data | null {
       rooms: _dr,
       solo: _ds,
       courseIds: _dc,
+      semesterId: _di,
+      syncConfigVersion: _dv,
+      companionSources: _du,
+      companionDraft: _dd,
+      companionReviewed: _drv,
       ...d
     } = draft;
     const {
@@ -134,6 +145,11 @@ export function reconcile(base: Data, draft: Data, remote: Data): Data | null {
       rooms,
       solo,
       courseIds,
+      semesterId,
+      syncConfigVersion,
+      companionSources,
+      companionDraft,
+      companionReviewed,
       ...r
     } = remote;
     return {
@@ -146,6 +162,11 @@ export function reconcile(base: Data, draft: Data, remote: Data): Data | null {
       rooms,
       solo,
       courseIds,
+      semesterId,
+      syncConfigVersion,
+      companionSources,
+      companionDraft,
+      companionReviewed,
     };
   } catch (error) {
     if (error !== overlap) throw error;

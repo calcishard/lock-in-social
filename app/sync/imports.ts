@@ -262,6 +262,8 @@ export type CourseRecord = {
   type: string;
   source?: string;
   sourceId?: string;
+  providerRecordId?: string;
+  identityConfidence?: "portal" | "text";
   date?: string;
   time?: string;
   assigned?: string;

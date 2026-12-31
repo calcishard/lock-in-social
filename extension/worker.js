@@ -11,6 +11,7 @@ import { collectVisible } from "./collector.js";
 import { siteRequest } from "./site-bridge.js";
 import { validTheme, themeName, themeIcons } from "./themes.js";
 
+import { makeBatches } from "./batches.js";
 import { SITE } from "./site-config.js";
 const hosts = {
   Avenue: ["avenue.cllmcmaster.ca", "avenue.mcmaster.ca"],
@@ -44,6 +45,10 @@ const get = async () =>
     "remembered",
     "activeSource",
     "theme",
+    "scope",
+    "pendingBatches",
+    "scanOffsets",
+    "configVersion",
   ]);
 const set = async (values) => chrome.storage.local.set(values);
 // Chrome alarms may disappear after a restart or extension update. Preserve
@@ -146,6 +151,32 @@ async function refreshTheme(tab, paired) {
   if (current.theme !== result.payload.theme)
     await set({ theme: result.payload.theme });
   await setToolbarTheme(result.payload.theme);
+  if (!running) {
+    const info = await bridge(
+      tab,
+      "get",
+      { device: saved.device },
+      saved.handle,
+    ).catch(() => null);
+    if (
+      info?.ok &&
+      info.payload?.handle === saved.handle &&
+      saved.scope ===
+        saved.handle + ":" + saved.device + ":" + info.payload.semesterId &&
+      Array.isArray(info.payload.receipts)
+    ) {
+      const latest = await get();
+      if (latest.handle === saved.handle && latest.device === saved.device)
+        await set({
+          results: info.payload.receipts.map((r) => ({
+            ...latest.results?.find((x) => x.source === r.source),
+            ...r,
+            pending: r.pending,
+            incomplete: r.coverage?.complete === false,
+          })),
+        });
+    }
+  }
 }
 async function pair() {
   const state = await get();
@@ -371,13 +402,17 @@ async function followChildsMath(pages, cfg, deadline, cancelled) {
         .filter((x) => x.courseHome)
         .map((x) => [x.href, x]),
     ).values(),
-  ].slice(0, 8);
-  let visits = 0;
-  for (const target of targets) {
+  ];
+  let visits = 0,
+    attempted = 0;
+  const offset = (cfg.scanOffset || 0) % Math.max(1, targets.length);
+  const rotated = [...targets.slice(offset), ...targets.slice(0, offset)];
+  for (const target of rotated) {
     if (cancelled() || Date.now() >= deadline) {
       pages.push({ status: "unavailable", failure: "scan_limit" });
       break;
     }
+    attempted++;
     const expected = course(target.title, cfg);
     if (!expected) continue;
     const created = await chrome.tabs.create({
@@ -468,6 +503,12 @@ async function followChildsMath(pages, cfg, deadline, cancelled) {
       await chrome.tabs.remove(created.id).catch(() => {});
     }
   }
+  cfg.scanProgress = {
+    eligible: targets.length,
+    attempted,
+    remaining: targets.length - attempted,
+    nextOffset: (offset + Math.max(1, attempted)) % Math.max(1, targets.length),
+  };
   return visits;
 }
 
@@ -531,6 +572,9 @@ export async function followPortal(
     );
   }
   for (const page of pages) enqueue(page, 0);
+  const initialSize = queue.length;
+  const offset = (cfg.scanOffset || 0) % Math.max(1, initialSize);
+  queue.push(...queue.splice(0, offset));
   let visits = 0;
   const coveredContent = new Set(
     pages
@@ -668,8 +712,18 @@ export async function followPortal(
         });
     });
   }
-  if (queue.some((next) => !visited.has(visitKey(next.href))))
-    pages.push({ status: "unavailable", failure: "scan_limit" });
+  const remaining = new Set(
+    queue
+      .filter((next) => !visited.has(visitKey(next.href)))
+      .map((next) => visitKey(next.href)),
+  ).size;
+  if (remaining) pages.push({ status: "unavailable", failure: "scan_limit" });
+  cfg.scanProgress = {
+    eligible: visits + remaining,
+    attempted: visits,
+    remaining,
+    nextOffset: (offset + Math.max(1, visits)) % Math.max(1, initialSize),
+  };
   return visits;
 }
 function combine(pages, cfg, source) {
@@ -677,10 +731,7 @@ function combine(pages, cfg, source) {
   let items = visible.flatMap((p) => parsePage(p, cfg, source));
   // Same identity may appear in multiple pages. Keep differing dates for the
   // server to flag, but remove identical repeated records before transmission.
-  items = [...new Map(items.map((i) => [JSON.stringify(i), i])).values()].slice(
-    0,
-    400,
-  );
+  items = [...new Map(items.map((i) => [JSON.stringify(i), i])).values()];
   const outcome = visible.length
     ? "partial"
     : pages.some((p) => p.status === "sign_in")
@@ -690,7 +741,7 @@ function combine(pages, cfg, source) {
         : "open_required";
   const courses = [
     ...new Set(visible.flatMap((p) => discoverPage(p, cfg, source))),
-  ].slice(0, 16);
+  ];
   return { source, outcome, items, courses };
 }
 async function sync(manual) {
@@ -701,21 +752,20 @@ async function sync(manual) {
   const cancelled = () => generation !== run;
   let connection;
   try {
-    const saved = await get();
+    let saved = await get();
     if (!saved.handle || !saved.device) throw Error("Connect Lock In first.");
     if (!manual && !saved.automatic) return saved;
     const now = Date.now();
-    const due = ["Mosaic", "Avenue", "ChildsMath"].filter(
-      (s) => manual || now - (saved.last?.[s] || 0) >= intervals[s] * 60000,
-    );
-    if (!due.length) return saved;
     await set({
       message: "Checking selected portal pages…",
     });
     connection = await siteTab("sync");
-    const info = await bridge(connection.tab, "get", null, saved.handle).catch(
-      () => ({ ok: false }),
-    );
+    const info = await bridge(
+      connection.tab,
+      "get",
+      { device: saved.device },
+      saved.handle,
+    ).catch(() => ({ ok: false }));
     if (!info.ok || info.payload?.handle !== saved.handle)
       throw Error(
         "Open Lock In and sign into the paired account. No records sent.",
@@ -724,12 +774,110 @@ async function sync(manual) {
     const cfg = info.payload;
     if ((!cfg.courses?.length && !cfg.discover) || !cfg.start || !cfg.finish)
       throw Error("Configure your semester in Lock In.");
-    if (
-      !["America/Toronto", "America/New_York", "Canada/Eastern"].includes(
-        cfg.zone,
+    if (cfg.protocol !== 2 || !cfg.semesterId)
+      throw Error("Update Lock In to use Companion protocol 2.");
+    const scope = saved.handle + ":" + saved.device + ":" + cfg.semesterId;
+    if (saved.scope !== scope) {
+      await set({
+        scope,
+        configVersion: cfg.syncConfigVersion,
+        last: {},
+        remembered: {},
+        results: [],
+        pendingBatches: {},
+        scanOffsets: {},
+      });
+      saved = await get();
+    } else if (saved.configVersion !== cfg.syncConfigVersion) {
+      await set({
+        configVersion: cfg.syncConfigVersion,
+        last: {},
+        remembered: {},
+        scanOffsets: {},
+        results: [],
+      });
+      saved = await get();
+    }
+    const due = ["Mosaic", "Avenue", "ChildsMath"].filter(
+      (s) =>
+        saved.pendingBatches?.[s]?.length ||
+        manual ||
+        now - (saved.last?.[s] || 0) >= intervals[s] * 60000,
+    );
+    if (!due.length) return saved;
+    async function upload(source, batches) {
+      let receipt;
+      for (let i = 0; i < batches.length; i++) {
+        if (cancelled()) throw Error("Sync cancelled");
+        const batch = batches[i];
+        const current = await get();
+        await set({
+          pendingBatches: {
+            ...current.pendingBatches,
+            [source]: batches.slice(i),
+          },
+        });
+        const res = await bridge(
+          connection.tab,
+          "sync",
+          { device: saved.device, protocol: 2, batch },
+          saved.handle,
+        );
+        if (!res.ok) {
+          if (
+            res.status === 409 &&
+            /semester changed|sync configuration changed|scan discarded/i.test(
+              res.payload?.message || "",
+            )
+          ) {
+            const live = await get();
+            await set({
+              pendingBatches: { ...live.pendingBatches, [source]: [] },
+            });
+          }
+          throw Error(
+            res.payload?.message || "Batch not acknowledged; will retry.",
+          );
+        }
+        receipt = res.payload?.receipts?.find((r) => r.source === source);
+        if (receipt)
+          receipt = { ...receipt, ackVersion: res.payload.syncConfigVersion };
+        if (
+          !receipt ||
+          receipt.scanId !== batch.scanId ||
+          receipt.sequence !== batch.sequence ||
+          receipt.final !== batch.final
+        )
+          throw Error("Batch acknowledgement missing; will retry.");
+        const live = await get();
+        await set({
+          pendingBatches: {
+            ...live.pendingBatches,
+            [source]: batches.slice(i + 1),
+          },
+        });
+      }
+      return receipt;
+    }
+    async function refreshConfig(receipt) {
+      const updated = await bridge(
+        connection.tab,
+        "get",
+        { device: saved.device },
+        saved.handle,
+      );
+      if (!updated?.ok || updated.payload?.handle !== saved.handle)
+        throw Error("Could not refresh sync scope.");
+      if (updated.payload.semesterId !== cfg.semesterId)
+        throw Error("semester changed");
+      if (
+        receipt?.ackVersion !== undefined &&
+        receipt.ackVersion !== updated.payload.syncConfigVersion
       )
-    )
-      throw Error("Set your McMaster planner to Eastern time before syncing.");
+        throw Error("sync configuration changed");
+      Object.assign(cfg, updated.payload);
+      await set({ configVersion: cfg.syncConfigVersion });
+    }
     const tabs = await chrome.tabs.query({});
     const remembered = { ...saved.remembered };
     const errors = [];
@@ -745,6 +893,28 @@ async function sync(manual) {
         activeSource: source,
       });
       try {
+        const pending = (await get()).pendingBatches?.[source];
+        if (pending?.length) {
+          const receipt = await upload(source, pending);
+          await refreshConfig(receipt);
+          const current = await get();
+          await set({
+            results: [
+              {
+                ...receipt,
+                incomplete: !receipt.coverage?.complete,
+                detail: "Resumed saved scan.",
+              },
+              ...(current.results || []).filter((r) => r.source !== source),
+            ],
+            last: receipt.coverage?.complete
+              ? { ...current.last, [source]: now }
+              : current.last,
+          });
+          total += receipt.added + receipt.updated;
+          awaitingReview ||= !!receipt.pending;
+          continue;
+        }
         const matching = tabs
           .filter((t) => sourceFor(t.url) === source)
           .slice(0, 20);
@@ -777,7 +947,12 @@ async function sync(manual) {
           try {
             const tab = await tabComplete(opened.id);
             if (sourceFor(tab?.url) === source) {
-              let page = await readTab(tab, source, true, cfg.start);
+              let page = await readTab(
+                tab,
+                source,
+                true,
+                cfg.portalStart || cfg.start,
+              );
               if (
                 source === "Avenue" &&
                 page.status === "visible" &&
@@ -788,7 +963,7 @@ async function sync(manual) {
                   await tabComplete(opened.id, 2500),
                   source,
                   true,
-                  cfg.start,
+                  cfg.portalStart || cfg.start,
                 );
               }
               pages.push(page);
@@ -814,6 +989,8 @@ async function sync(manual) {
         // Always prioritize current roster navigation. Remembered pages can
         // point to old semesters and must not consume the fresh scan's budget.
         const following = source !== "Mosaic" && saved.follow !== false;
+        cfg.scanOffset = (await get()).scanOffsets?.[source] || 0;
+        cfg.scanProgress = undefined;
         if (following && !cancelled())
           await followPortal(pages, cfg, source, seen, deadline, cancelled);
         const freshRoster = pages.some(
@@ -937,29 +1114,56 @@ async function sync(manual) {
           observedTerms.length > 0 &&
           observedTerms.every((term) => termConfirmed(term, cfg) === false);
         if (cancelled()) return await get();
-        const res = await bridge(
-          connection.tab,
-          "sync",
-          { device: saved.device, reports: [report] },
-          saved.handle,
-        );
-        if (cancelled()) return await get();
-        if (!res.ok)
-          throw Error(
-            res.payload?.message || "Lock In did not accept the import.",
-          );
-        // Refresh the course roster between portals. E.g. Mosaic resolves a
-        // shared ChildsMath course label before the ChildsMath check.
-        const updated = await bridge(
-          connection.tab,
-          "get",
-          null,
-          saved.handle,
-        ).catch(() => null);
-        if (updated?.ok && updated.payload?.handle === saved.handle)
-          Object.assign(cfg, updated.payload);
-        const receipt = res.payload?.receipts?.find((r) => r.source === source);
-        if (!receipt) throw Error("Lock In did not confirm the import.");
+        const reasons = [
+          ...new Set([
+            ...pages.flatMap((p) => p.coverageReasons || []),
+            ...(incomplete ? ["navigation incomplete"] : []),
+            ...(wrongTerm ? ["wrong term"] : []),
+            ...(Date.now() >= deadline ? ["scan time limit"] : []),
+            ...(tabs.filter((t) => sourceFor(t.url) === source).length > 20
+              ? ["open tab cap"]
+              : []),
+            ...(source !== "Mosaic" && !following
+              ? ["course navigation disabled"]
+              : []),
+            ...(source !== "Mosaic" && !freshRoster
+              ? ["roster not verified"]
+              : []),
+            ...(pages.some((p) => p.status !== "visible")
+              ? ["unavailable page"]
+              : []),
+            ...(report.outcome !== "partial" ? ["no usable page"] : []),
+          ]),
+        ];
+        const coverage = {
+          complete: reasons.length === 0,
+          reasons,
+          rows: report.items.length,
+          courses: report.courses.length,
+          eligiblePages: cfg.scanProgress?.eligible ?? pages.length,
+          attemptedPages: cfg.scanProgress?.attempted ?? pages.length,
+          remainingPages: cfg.scanProgress?.remaining ?? 0,
+          readablePages: pages.filter((p) => p.status === "visible").length,
+        };
+        // Wrong-term pages do not become an authorization snapshot.
+        if (wrongTerm) {
+          report.outcome = "unavailable";
+          report.items = [];
+          report.courses = [];
+          coverage.rows = 0;
+          coverage.courses = 0;
+        }
+        const batches = makeBatches(report, cfg, coverage);
+        const checkpoint = await get();
+        await set({
+          scanOffsets: {
+            ...checkpoint.scanOffsets,
+            [source]: coverage.complete ? 0 : cfg.scanProgress?.nextOffset || 0,
+          },
+          pendingBatches: { ...checkpoint.pendingBatches, [source]: batches },
+        });
+        const receipt = await upload(source, batches);
+        await refreshConfig(receipt);
         if (
           receipt.pending !== undefined &&
           (receipt.pending > 0 || report.courses.length > 0)
@@ -989,9 +1193,14 @@ async function sync(manual) {
             {
               ...receipt,
               detectedCourses: report.courses.length,
-              incomplete,
+              incomplete: !coverage.complete,
               detail:
                 detail +
+                (coverage.complete
+                  ? ""
+                  : " Incomplete coverage: " +
+                    coverage.reasons.join(", ") +
+                    ".") +
                 trace +
                 (source === "Mosaic" ? "" : scope + rosterTrace),
               pages: pages.length,
@@ -1000,7 +1209,7 @@ async function sync(manual) {
           ],
           // Failed authentication or wrong semester retries at the next alarm.
           last:
-            report.outcome === "partial" && !wrongTerm && !incomplete
+            report.outcome === "partial" && coverage.complete
               ? { ...current.last, [source]: now }
               : current.last,
           remembered,
@@ -1010,6 +1219,15 @@ async function sync(manual) {
         if (cancelled()) return await get();
         const current = await get();
         errors.push(source);
+        if (
+          e instanceof Error &&
+          /semester changed|sync configuration changed/i.test(e.message)
+        ) {
+          await set({
+            message: e.message + ". Sync again for the current semester.",
+          });
+          return await get();
+        }
         await set({
           results: [
             {
@@ -1068,6 +1286,10 @@ async function disconnect() {
     "automatic",
     "remembered",
     "theme",
+    "scope",
+    "pendingBatches",
+    "scanOffsets",
+    "configVersion",
   ]);
   await setToolbarTheme("Sakura");
   await set({

@@ -86,6 +86,18 @@ export function SyncBoard({
             </div>
           ))}
       </details>
+      {!!data.blockedItems?.some((k) => {
+        try {
+          return (JSON.parse(k) as unknown[]).length < 5;
+        } catch {
+          return false;
+        }
+      }) && (
+        <p className="hint">
+          Legacy title-based exclusions are still enforced to avoid restoring
+          removed work. They can cover more than one same-title source record.
+        </p>
+      )}
       {(data.conflicts || []).map((q, j) => {
         const old = data.items.find((x) => x.id === q.oldId);
         function resolve(use: boolean) {
@@ -108,10 +120,14 @@ export function SyncBoard({
                         ? { assigned: q.incoming.assigned }
                         : {}),
                       room: q.incoming.room || i.room,
-                      url: q.incoming.url || i.url,
+                      url: q.incoming.providerRecordId
+                        ? i.url || q.incoming.url
+                        : q.incoming.url || i.url,
                       time: q.incoming.time,
                       end: q.incoming.end,
-                      external: q.incoming.external || i.external,
+                      external: q.incoming.providerRecordId
+                        ? i.external || q.incoming.external
+                        : q.incoming.external || i.external,
                       ignoredChange: undefined,
                     }
                   : { ...i, ignoredChange: changeKey(q.incoming) },

@@ -9,6 +9,7 @@ const settings = [
   "names",
   "school",
   "term",
+  "portalTerm",
   "zone",
   "goal",
   "start",

@@ -11,6 +11,10 @@ export function portalStatus(state, source) {
   const detail = [
     result.at ? new Date(result.at).toLocaleString() : "",
     result.detail || "",
+    result.coverage?.complete === false
+      ? "Incomplete coverage: " +
+        (result.coverage.reasons.join(", ") || "more batches queued")
+      : "",
   ]
     .filter(Boolean)
     .join(" · ");
@@ -26,6 +30,13 @@ export function portalStatus(state, source) {
       summary:
         result.detail?.split(" Scanned ")[0] ||
         "Open the portal and sync again.",
+      detail,
+    };
+  if (result.final === false)
+    return {
+      label: "Batch queued",
+      tone: "warn",
+      summary: "Earlier batches saved; more records pending.",
       detail,
     };
   if (result.pending === 0 && result.detectedCourses === 0)
@@ -48,6 +59,9 @@ export function portalStatus(state, source) {
           : "",
         result.pending + " records",
         "Confirm in Lock In",
+        result.incomplete || result.coverage?.complete === false
+          ? "Partial scan"
+          : "",
       ]
         .filter(Boolean)
         .join(" · "),

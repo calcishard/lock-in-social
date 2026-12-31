@@ -49,11 +49,11 @@ export function valid(data: Data) {
       (data.blockedItems !== undefined &&
         (!Array.isArray(data.blockedItems) ||
           data.blockedItems.length > 20000 ||
-          !data.blockedItems.every((k) => str(k, 2048)))) ||
+          !data.blockedItems.every((k) => str(k, 4096)))) ||
       (data.skipIds !== undefined &&
         (!Array.isArray(data.skipIds) ||
           data.skipIds.length > 20000 ||
-          !data.skipIds.every((k) => str(k, 2048)))) ||
+          !data.skipIds.every((k) => str(k, 4096)))) ||
       (data.budget !== undefined &&
         (!Number.isInteger(data.budget) ||
           data.budget < 5 ||
@@ -78,6 +78,8 @@ export function valid(data: Data) {
       new Set(data.courses.map((c) => c.trim().toLowerCase())).size !== n ||
       !str(data.school, 100) ||
       !str(data.term, 60) ||
+      (data.portalTerm !== undefined &&
+        !/^20\d{2} (Winter|Fall|Spring\/Summer)$/.test(data.portalTerm)) ||
       !data.term.trim() ||
       !str(data.zone, 64) ||
       !todayISO(data.zone) ||
@@ -123,6 +125,7 @@ export function valid(data: Data) {
           percentage(i.weight) &&
           percentage(i.score) &&
           optionalString(i.external, 2048) &&
+          optionalString(i.providerRecordId, 4096) &&
           optionalString(i.sourceKey, 2048) &&
           (i.prepMode === undefined ||
             ["auto", "custom"].includes(i.prepMode)) &&
