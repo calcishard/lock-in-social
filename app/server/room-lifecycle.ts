@@ -1,3 +1,5 @@
+import { courseKey } from "@/app/sync/exclusions";
+import type { Data } from "@/app/model";
 import { studyCourseEligible } from "@/app/planner/solo-timer";
 import { todayISO } from "@/app/dates";
 import { key, study } from "@/app/model";
@@ -16,6 +18,21 @@ export type Seat = Omit<
   resolved_course?: number | null;
 };
 type Snapshot = Awaited<ReturnType<typeof load>>;
+
+function resolveCourse(data: Data, id: string | null | undefined) {
+  if (!id) return -1;
+  const matches = (data.courseIds || []).flatMap((value, i) =>
+    value === id ? [i] : [],
+  );
+  if (matches.length !== 1) return -1;
+  const c = matches[0],
+    code = data.courses[c];
+  return code &&
+    data.courses.filter((value) => courseKey(value) === courseKey(code))
+      .length === 1
+    ? c
+    : -1;
+}
 
 export function elapsed(s: Seat, now: number) {
   return (
@@ -37,6 +54,7 @@ export async function startRoomSeat(
   if (
     !semesterId ||
     !courseId ||
+    resolveCourse(data, courseId) !== course ||
     data.solo ||
     !studyCourseEligible(data, course)
   )
@@ -95,9 +113,7 @@ export async function finishRoomSeat(owner: string, seat: Seat, now: number) {
   for (let attempt = 0; attempt < 2; attempt++) {
     const snapshot = await load(owner);
     const { data } = snapshot;
-    const course = seat.course_id
-      ? (data.courseIds?.indexOf(seat.course_id) ?? -1)
-      : -1;
+    const course = resolveCourse(data, seat.course_id);
     if (
       !seat.semester_id ||
       data.semesterId !== seat.semester_id ||

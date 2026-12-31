@@ -692,3 +692,197 @@ test("16 parallel deletion and relationship/group creation leave no orphaned sta
     );
   }
 });
+
+test("11 canonical duplicate courses are invalid and legacy seats cannot credit an ambiguous course", async () => {
+  const { valid } = await import("@/app/planner/validation");
+  const { startRoomSeat, finishRoomSeat } = await import(
+    "@/app/server/room-lifecycle"
+  );
+  const snap = await account("ambiguous-course");
+  const d = {
+    ...snap.data,
+    courses: ["MATH 1ZB3", "MATH1ZB3"],
+    courseIds: ["same", "same"],
+    logs: {
+      "2027-01-04-1": {
+        mins: 45,
+        reviewed: true,
+        notes: "preserve historical duplicate",
+      },
+    },
+  };
+  // Seed a pre-migration snapshot, bypassing modern validation.
+  await query(
+    "UPDATE semester SET payload=? WHERE owner=?",
+    JSON.stringify(d),
+    snap.owner,
+  ).run();
+  const before = { ...snap, data: d };
+  const now = Date.now();
+  assert.equal(valid(d), false);
+  assert.equal(
+    await startRoomSeat(before, snap.owner, "f:" + snap.owner, 1, now - 120000),
+    false,
+  );
+  await query(
+    "INSERT INTO table_sessions(handle,session,room,course,day,started,elapsed,seen,semester_id,course_id) VALUES(?,?,?,?,?,?,?,?,?,?)",
+    snap.owner,
+    "legacy-ambiguous",
+    "f:" + snap.owner,
+    1,
+    "2027-01-05",
+    0,
+    120000,
+    now,
+    d.semesterId!,
+    "same",
+  ).run();
+  const seat = (await query(
+    "SELECT * FROM table_sessions WHERE handle=?",
+    snap.owner,
+  ).first<Seat>())!;
+  assert.equal(await finishRoomSeat(snap.owner, seat, now), undefined);
+  const migrated = await load(snap.owner);
+  assert.equal(
+    new Set(
+      migrated.data.courses.map((c) => c.toUpperCase().replace(/\s+/g, "")),
+    ).size,
+    2,
+  );
+  assert.deepEqual(migrated.data.logs, d.logs);
+  assert.equal(
+    (
+      await query(
+        "SELECT course_id FROM table_sessions WHERE handle=?",
+        snap.owner,
+      ).first<{ course_id: string | null }>()
+    )?.course_id,
+    null,
+  );
+  assert.ok(migrated.data.archivedCourses?.includes(1));
+  assert.equal((await load(snap.owner)).revision, migrated.revision);
+});
+
+test("16 delayed legacy hash cleanup cannot remove a replacement token registration", async () => {
+  const { registerPush, removePushHash, pushRegistered, removePush } =
+    await import("@/app/server/push");
+  const id = "legacy-hash";
+  await account(id);
+  const sub = {
+    endpoint: "https://fcm.googleapis.com/fcm/send/legacy-hash",
+    expirationTime: null,
+    keys: { p256dh: "test", auth: "test" },
+  };
+  const hash = Buffer.from(
+    await crypto.subtle.digest(
+      "SHA-256",
+      new TextEncoder().encode(sub.endpoint),
+    ),
+  ).toString("hex");
+  await registerPush(id, sub);
+  await query(
+    "UPDATE push_registrations SET cleanup_token=NULL WHERE owner=?",
+    id,
+  ).run();
+  await registerPush(id, sub);
+  await removePushHash(id, hash);
+  await removePush(id, sub.endpoint);
+  assert.equal(await pushRegistered(id, sub.endpoint), true);
+  await query(
+    "UPDATE push_registrations SET cleanup_token=NULL WHERE owner=?",
+    id,
+  ).run();
+  await removePushHash(id, hash);
+  assert.equal(await pushRegistered(id, sub.endpoint), false);
+});
+
+test("05 source generations persist under concurrent reservation CAS and are independent per source", async () => {
+  const { reserveScan, acceptBatch } = await import(
+    "@/app/sync/companion-batches"
+  );
+  const { pairDevice, scanContext } = await import(
+    "@/app/server/companion-devices"
+  );
+  const { makeBatches } = await import("../extension/batches.js");
+  const owner = "generation-cas";
+  const initial = await account(owner);
+  const aDevice = crypto.randomUUID(),
+    bDevice = crypto.randomUUID();
+  await pairDevice(owner, aDevice);
+  await pairDevice(owner, bDevice);
+  const aToken = (await scanContext(owner, aDevice, initial.data.semesterId!))!
+    .token;
+  const bToken = (await scanContext(owner, bDevice, initial.data.semesterId!))!
+    .token;
+  const aId = crypto.randomUUID(),
+    bId = crypto.randomUUID();
+  const a = reserveScan(initial.data, aDevice, "Avenue", aId);
+  const b = reserveScan(initial.data, bDevice, "Avenue", bId);
+  assert.equal(a.scanGeneration, 1);
+  assert.equal(b.scanGeneration, 1);
+  assert.ok(
+    await write(initial, a.data, undefined, {
+      solo: undefined,
+      device: { id: aDevice, token: aToken },
+    }),
+  );
+  assert.equal(
+    await write(initial, b.data, undefined, {
+      solo: undefined,
+      device: { id: bDevice, token: bToken },
+    }),
+    undefined,
+  );
+  const later = await load(owner);
+  const rb = reserveScan(later.data, bDevice, "Avenue", bId);
+  assert.equal(rb.scanGeneration, 2);
+  assert.ok(
+    await write(later, rb.data, undefined, {
+      solo: undefined,
+      device: { id: bDevice, token: bToken },
+    }),
+  );
+  const current = await load(owner);
+  assert.equal(
+    reserveScan(current.data, aDevice, "Avenue", aId).scanGeneration,
+    1,
+  );
+  assert.equal(
+    reserveScan(current.data, aDevice, "Mosaic", crypto.randomUUID())
+      .scanGeneration,
+    1,
+  );
+  const report = {
+    source: "Avenue",
+    outcome: "partial",
+    items: [],
+    courses: [],
+  };
+  const coverage = { complete: true, reasons: [], rows: 0, courses: 0 };
+  const batch = makeBatches(
+    report,
+    current.data,
+    coverage,
+    bId,
+    rb.scanGeneration,
+  )[0];
+  const result = acceptBatch(current.data, bDevice, batch);
+  assert.ok(
+    await write(current, result.data, undefined, {
+      solo: undefined,
+      device: { id: bDevice, token: bToken },
+    }),
+  );
+  const saved = await load(owner);
+  assert.throws(
+    () =>
+      acceptBatch(
+        saved.data,
+        aDevice,
+        makeBatches(report, initial.data, coverage, aId, a.scanGeneration)[0],
+      ),
+    /scan superseded/,
+  );
+  assert.equal(acceptBatch(saved.data, bDevice, batch).changed, false);
+  assert.equal(saved.data.companionSources?.Avenue?.completedGeneration, 2);
+});

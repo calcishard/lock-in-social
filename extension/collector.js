@@ -625,7 +625,16 @@ export async function collectVisible(
     }
     const busy = (target) =>
       target.getAttribute?.("aria-busy") === "true" ||
-      !!target.querySelector?.('[aria-busy="true"],[role="progressbar"]');
+      [
+        ...target.querySelectorAll(
+          '[aria-busy="true"],[role="progressbar"],d2l-loading-spinner,[role="status"]',
+        ),
+      ].some(
+        (e) =>
+          visible(e) &&
+          (e.getAttribute?.("role") !== "status" ||
+            /loading|please wait/i.test(text(e, 80))),
+      );
     async function settle(previous = null) {
       let last = "",
         stable = 0;
@@ -664,29 +673,51 @@ export async function collectVisible(
         }
       }
     }
+    // Label and disabled state can change while the same control is loading.
+    // Retain its identity through rerenders; an unresolved control is not EOF.
+    let paginationControl = null,
+      paginationId = "";
+    const controlLabel = (e) =>
+      [text(e, 80), e.getAttribute?.("aria-label"), e.getAttribute?.("title")]
+        .filter(Boolean)
+        .join(" ");
+    const loadMore = (e) => /(?:^|\s)load more(?:$|\s)/i.test(controlLabel(e));
+    const loading = (e) => /\bloading\b|please wait/i.test(controlLabel(e));
+    const disabled = (e) =>
+      e.disabled ||
+      e.hasAttribute?.("disabled") ||
+      e.getAttribute?.("aria-disabled") === "true" ||
+      e.getAttribute?.("aria-busy") === "true";
     async function pagination() {
       let terminal = 0,
         previous = "";
-      for (let poll = 0; poll < 25; poll++) {
+      for (let poll = 0; poll < 30; poll++) {
         roots = shadowRoots();
         const target = targetPanel();
         const signature = target ? topics(target) : "";
         if (target && signature && !busy(target)) {
           collectIndex(target);
-          const more = [
+          const controls = [
             ...target.querySelectorAll('button,[role="button"],d2l-button'),
-          ].find((e) => visible(e) && /^Load More$/i.test(text(e, 80)));
+          ].filter(visible);
+          const more = controls.find(loadMore);
+          const unresolved = controls.some(
+            (e) =>
+              loading(e) ||
+              ((e === paginationControl ||
+                (paginationId && e.id === paginationId)) &&
+                (!loadMore(e) || disabled(e))),
+          );
           if (more) {
+            paginationControl = more;
+            paginationId = more.id || "";
             terminal = 0;
-            if (
-              !more.disabled &&
-              !more.hasAttribute?.("disabled") &&
-              more.getAttribute?.("aria-disabled") !== "true" &&
-              more.getAttribute?.("aria-busy") !== "true"
-            )
+            if (!disabled(more) && !loading(more))
               return { target, more, terminal: false };
-          } else if (signature === previous) {
-            if (++terminal >= 4) return { target, more: null, terminal: true };
+          } else if (unresolved) terminal = 0;
+          else if (signature === previous) {
+            // Require a quiet window, including after a control disappears.
+            if (++terminal >= 16) return { target, more: null, terminal: true };
           } else terminal = 0;
         } else terminal = 0;
         previous = signature;

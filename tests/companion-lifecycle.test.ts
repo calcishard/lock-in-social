@@ -102,7 +102,8 @@ test("12 pairing requires consent; revoked device stops before portals and clear
     },
     scripting: {
       executeScript: async ({ args }: { args: [string, ...unknown[]] }) => {
-        const [action] = args;
+        const [action, raw] = args;
+        const start = raw as { source?: string; scanId?: string } | undefined;
         if (action === "appearance")
           return [{ result: { ok: true, payload: { theme: "Sakura" } } }];
         if (action === "pair")
@@ -111,7 +112,16 @@ test("12 pairing requires consent; revoked device stops before portals and clear
           {
             result:
               status === 200
-                ? { ok: true, status: 200, payload: cfg }
+                ? {
+                    ok: true,
+                    status: 200,
+                    payload: {
+                      ...cfg,
+                      ...(start?.source && start.scanId
+                        ? { scanGeneration: 1 }
+                        : {}),
+                    },
+                  }
                 : {
                     ok: false,
                     status,

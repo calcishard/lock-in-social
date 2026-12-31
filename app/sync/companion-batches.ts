@@ -18,6 +18,7 @@ import { applyCompanionReport } from "./companion-review";
 export type Batch = Scope &
   Report & {
     scanId: string;
+    scanGeneration?: number;
     sequence: number;
     final: boolean;
     coverage: Coverage;
@@ -25,6 +26,61 @@ export type Batch = Scope &
 export const MAX_BATCH_BYTES = 450000;
 const bytes = (v: unknown) =>
   new TextEncoder().encode(JSON.stringify(v)).length;
+// Reserve before collecting, under the same snapshot CAS as report uploads.
+export function reserveScan(
+  data: Data,
+  device: string,
+  source: Report["source"],
+  scanId: string,
+) {
+  if (
+    !["Avenue", "Mosaic", "ChildsMath"].includes(source) ||
+    !/^[a-f0-9-]{36}$/i.test(scanId) ||
+    !data.semesterId ||
+    !data.syncConfigVersion
+  )
+    throw Error("Invalid scan authorization");
+  const state = sourceState(data, source);
+  const existing = state.scanReservations?.find((r) => r.id === scanId);
+  if (existing) {
+    if (
+      existing.device !== device ||
+      existing.version !== data.syncConfigVersion
+    )
+      throw Error("scan superseded");
+    return { data, scanGeneration: existing.generation, changed: false };
+  }
+  if (state.scan?.id === scanId || state.scanHistory?.ids.includes(scanId))
+    throw Error("scan superseded");
+  const scanGeneration = (state.issuedGeneration || 0) + 1;
+  if (!Number.isSafeInteger(scanGeneration))
+    throw Error("Scan generation limit reached");
+  return {
+    scanGeneration,
+    changed: true,
+    data: {
+      ...data,
+      companionSources: {
+        ...data.companionSources,
+        [source]: {
+          ...state,
+          issuedGeneration: scanGeneration,
+          // Outstanding reservations are bounded; expired ones fail closed.
+          scanReservations: [
+            ...(state.scanReservations || []),
+            {
+              id: scanId,
+              device,
+              version: data.syncConfigVersion,
+              generation: scanGeneration,
+            },
+          ].slice(-32),
+        },
+      },
+    },
+  };
+}
+
 export function acceptBatch(data: Data, device: string, batch: Batch) {
   // Check semester even for replay; a committed final receipt can advance the
   // config version, but only its exact previously accepted payload may replay.
@@ -100,6 +156,30 @@ export function acceptBatch(data: Data, device: string, batch: Batch) {
     throw Error("scan superseded");
   }
   assertScope(data, batch);
+  if (
+    batch.scanGeneration !== undefined ||
+    old.issuedGeneration !== undefined
+  ) {
+    const generation = batch.scanGeneration;
+    if (
+      !Number.isSafeInteger(generation) ||
+      generation! <= 0 ||
+      generation! < (old.completedGeneration || 0)
+    )
+      throw Error("scan superseded");
+    if (
+      same
+        ? same.generation !== generation
+        : !old.scanReservations?.some(
+            (r) =>
+              r.id === batch.scanId &&
+              r.device === device &&
+              r.version === batch.syncConfigVersion &&
+              r.generation === generation,
+          )
+    )
+      throw Error("scan superseded");
+  }
   if ((same?.next || 0) !== batch.sequence || (same && !same.report))
     throw Error("Unexpected batch sequence");
   if (!same && old.scan?.report && old.scan.version === batch.syncConfigVersion)
@@ -192,6 +272,10 @@ export function acceptBatch(data: Data, device: string, batch: Batch) {
           ...state,
           lastReceipt: receipt,
           scanHistory,
+          completedGeneration:
+            batch.final && batch.scanGeneration !== undefined
+              ? Math.max(old.completedGeneration || 0, batch.scanGeneration)
+              : old.completedGeneration,
           currentAttempt: {
             outcome: receipt.outcome,
             at: receipt.at,
@@ -201,6 +285,7 @@ export function acceptBatch(data: Data, device: string, batch: Batch) {
             id: batch.scanId,
             device,
             version: batch.syncConfigVersion,
+            generation: batch.scanGeneration,
             next: batch.sequence + 1,
             acks: [...(same?.acks || []), { digest, receipt }],
             report: batch.final ? undefined : report,

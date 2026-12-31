@@ -462,3 +462,37 @@ test("14 controlled lecture notes group verifies actual safe resource links, not
     close();
   }
 });
+
+test("13 a Load More label changing to Loading cannot signal completion", async () => {
+  const { doc, close } = dom(
+    "avenue.html",
+    "https://avenue.cllmcmaster.ca/d2l/le/content/123/Home",
+  );
+  try {
+    const panel = doc.getElementById("panel")!;
+    doc.getElementById("lectures")!.setAttribute("aria-selected", "false");
+    doc.getElementById("toc")!.setAttribute("aria-selected", "true");
+    panel.setAttribute("aria-labelledby", "toc");
+    panel.innerHTML = doc.getElementById("toc-fixture")!.innerHTML;
+    const more = doc.getElementById("more") as HTMLButtonElement;
+    more.disabled = true;
+    more.textContent = "Loading…";
+    more.onclick = () => {
+      more.remove();
+      for (let i = 96; i <= 107; i++)
+        panel.insertAdjacentHTML(
+          "beforeend",
+          `<a href="/d2l/le/content/123/viewContent/${i}/View">Topic ${i}</a>`,
+        );
+    };
+    setTimeout(() => {
+      more.disabled = false;
+      more.textContent = "Load More";
+    }, 1400);
+    const page = await collectVisible("Avenue", true, data.start);
+    assert.equal(page.materials?.length, 107);
+    assert.deepEqual(page.coverageReasons, []);
+  } finally {
+    close();
+  }
+});

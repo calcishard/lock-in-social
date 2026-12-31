@@ -4,7 +4,12 @@ import { newItem, type Data, type Item } from "@/app/model";
 import { findCourse, classify } from "./imports";
 import { merge } from "./merge";
 
-type Cancellation = { uid: string; occurrence?: string; course?: number };
+type Cancellation = {
+  uid: string;
+  occurrence?: string;
+  course?: number;
+  single?: boolean;
+};
 export type CalendarResult = { items: Item[]; cancellations: Cancellation[] };
 const cancelled = (
   component: InstanceType<typeof import("ical.js").default.Component>,
@@ -201,6 +206,8 @@ export async function parseCalendarResult(
             key.slice(0, 10) <= data.finish
           )
             cancellations.push({ uid, occurrence: key, course: which });
+          else if (component === master && !recurring)
+            cancellations.push({ uid, course: which, single: true });
           return;
         }
         if (asClass && (!time || !end || end <= time)) return;
@@ -257,7 +264,7 @@ export async function parseCalendarResult(
           const at = iter.next();
           if (!at) break;
           const key = occurrence(at, baseZone);
-          if (key.slice(0, 10) > data.finish) break;
+          if (recurring && key.slice(0, 10) > data.finish) break;
           if (excluded.has(key)) {
             seen.add(key);
             continue;
@@ -331,6 +338,13 @@ export function reconcileCalendar(
             (x) =>
               x.uid === i.group &&
               (x.course === undefined || x.course === i.c) &&
+              (!x.single ||
+                (x.course === i.c &&
+                  i.external ===
+                    source +
+                      "|ics|" +
+                      encodeURIComponent(x.uid) +
+                      "|single")) &&
               (!x.occurrence ||
                 x.occurrence === i.calendarOccurrence ||
                 (!i.calendarOccurrence &&

@@ -1,3 +1,4 @@
+import { courseKey } from "@/app/sync/exclusions";
 import { todayISO } from "@/app/dates";
 import { types, statuses, validTermDate, type Data } from "@/app/model";
 
@@ -88,7 +89,7 @@ export function valid(data: Data) {
         typeof data.autoCourses !== "boolean") ||
       n > 16 ||
       !data.courses.every((c) => str(c, 40) && c.trim()) ||
-      new Set(data.courses.map((c) => c.trim().toLowerCase())).size !== n ||
+      new Set(data.courses.map(courseKey)).size !== n ||
       !str(data.school, 100) ||
       !str(data.term, 60) ||
       (data.portalTerm !== undefined &&

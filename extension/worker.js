@@ -144,11 +144,11 @@ async function clearPairing(message, expected, status = "disconnected") {
   await set({ automatic: false, message });
   await setToolbarTheme("Sakura");
 }
-async function checkedPairing(tab, saved, authorize = false) {
+async function checkedPairing(tab, saved, authorize = false, scan = {}) {
   const response = await bridge(
     tab,
     "get",
-    { device: saved.device, authorize },
+    { device: saved.device, authorize, ...scan },
     saved.handle,
   ).catch(() => ({ ok: false, status: 0 }));
   if (revoked(response)) {
@@ -1062,7 +1062,7 @@ async function sync(manual) {
     await refreshTheme(connection.tab, saved).catch(() => {});
     // Validate before visiting a portal, not merely before submitting its report.
     let authorizationFailure;
-    authorizeNavigation = async () => {
+    authorizeNavigation = async (scan) => {
       if (authorizationFailure) throw authorizationFailure;
       const live = await get();
       if (
@@ -1074,7 +1074,7 @@ async function sync(manual) {
         throw Error("Sync cancelled");
       let checked;
       try {
-        checked = await checkedPairing(connection.tab, saved, true);
+        checked = await checkedPairing(connection.tab, saved, true, scan);
       } catch (e) {
         authorizationFailure = e;
         throw e;
@@ -1089,6 +1089,7 @@ async function sync(manual) {
         throw authorizationFailure;
       }
       cfg.scanToken = checked.scanToken;
+      return checked;
     };
     if ((!cfg.courses?.length && !cfg.discover) || !cfg.start || !cfg.finish)
       throw Error("Configure your semester in Lock In.");
@@ -1251,6 +1252,18 @@ async function sync(manual) {
       try {
         await authorizeNavigation();
         const pending = (await get()).pendingBatches?.[source];
+        if (
+          pending?.length &&
+          !Number.isSafeInteger(pending[0].scanGeneration)
+        ) {
+          const current = await get();
+          await set({
+            pendingBatches: { ...current.pendingBatches, [source]: [] },
+          });
+          throw Error(
+            "Obsolete saved scan discarded. Sync again; discard any incomplete legacy scan in Lock In.",
+          );
+        }
         if (pending?.length) {
           const receipt = await upload(source, pending);
           await refreshConfig(receipt);
@@ -1272,6 +1285,11 @@ async function sync(manual) {
           awaitingReview ||= !!receipt.pending;
           continue;
         }
+        const scanId = crypto.randomUUID();
+        const authorization = await authorizeNavigation({ source, scanId });
+        const scanGeneration = authorization.scanGeneration;
+        if (!Number.isSafeInteger(scanGeneration) || scanGeneration <= 0)
+          throw Error("Update Lock In to authorize source scans.");
         const matching = tabs
           .filter((t) => sourceFor(t.url) === source)
           .slice(0, 20);
@@ -1501,7 +1519,13 @@ async function sync(manual) {
           coverage.rows = 0;
           coverage.courses = 0;
         }
-        const batches = makeBatches(report, cfg, coverage);
+        const batches = makeBatches(
+          report,
+          cfg,
+          coverage,
+          scanId,
+          scanGeneration,
+        );
         const checkpoint = await get();
         await set({
           scanOffsets: {

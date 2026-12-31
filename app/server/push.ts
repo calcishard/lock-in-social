@@ -83,7 +83,7 @@ export async function pushRegistered(id: string, endpoint: string) {
 }
 export const removePush = (id: string, endpoint: string) =>
   query(
-    "DELETE FROM push_registrations WHERE owner=? AND endpoint=?",
+    "DELETE FROM push_registrations WHERE owner=? AND endpoint=? AND cleanup_token IS NULL",
     id,
     endpoint,
   ).run();
@@ -130,8 +130,19 @@ export async function registeredHash(id: string, hash: string) {
 export const revokePushToken = (token: string) =>
   query("DELETE FROM push_registrations WHERE cleanup_token=?", token).run();
 export async function removePushHash(id: string, hash: string) {
-  const status = await registrationStatus(id, hash);
-  if (status.cleanupToken) await revokePushToken(status.cleanupToken);
+  const { results } = await query(
+    "SELECT endpoint FROM push_registrations WHERE owner=? AND cleanup_token IS NULL",
+    id,
+  ).all<{ endpoint: string }>();
+  for (const row of results) {
+    if ((await endpointHash(row.endpoint)) !== hash) continue;
+    // A concurrent registration may rotate the token after the read.
+    await query(
+      "DELETE FROM push_registrations WHERE owner=? AND endpoint=? AND cleanup_token IS NULL",
+      id,
+      row.endpoint,
+    ).run();
+  }
 }
 
 export async function send(id: string, msg: string) {

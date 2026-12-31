@@ -217,6 +217,8 @@ export function merge(
           prior.room === i.room &&
           prior.url === i.url &&
           prior.sourceKey === i.sourceKey &&
+          prior.closingDate === i.closingDate &&
+          prior.closingTime === i.closingTime &&
           (!i.sourceKey || prior.assigned === i.assigned)
         )
           continue;

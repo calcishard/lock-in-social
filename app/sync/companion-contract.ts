@@ -25,6 +25,14 @@ export type SourceState = {
   lastReceipt?: Receipt;
   // Term-scoped ordered tombstones, with recent final receipts for exact retries.
   // Never evict an ID while its semester/config can still accept reports.
+  issuedGeneration?: number;
+  completedGeneration?: number;
+  scanReservations?: {
+    id: string;
+    device: string;
+    version: number;
+    generation: number;
+  }[];
   scanHistory?: {
     ids: string[];
     recent: { id: string; device: string; digest: string; receipt: Receipt }[];
@@ -33,6 +41,7 @@ export type SourceState = {
     id: string;
     device: string;
     version: number;
+    generation?: number;
     next: number;
     acks: { digest: string; receipt: Receipt }[];
     report?: Report;
@@ -67,6 +76,61 @@ export const termScope = (data: Data) =>
 export const stableCourseId = (data: Data, code: string) =>
   data.courseIds?.[data.courses.indexOf(code)] ||
   termScope(data) + ":" + courseKey(code);
+
+// Preserve historical indices (items, logs, links, attempts) rather than
+// guessing how to combine two histories. Archive subsequent duplicate codes.
+export function repairCourseIdentities(data: Data) {
+  const seen = new Set<string>();
+  const occupied = new Set(data.courses.map(courseKey));
+  const ids = data.courses.map(
+    (c, i) => data.courseIds?.[i] || stableCourseId(data, c),
+  );
+  const duplicateIds = new Set(ids.filter((id, i) => ids.indexOf(id) !== i));
+  const groups = new Map<string, number>();
+  for (const c of data.courses)
+    groups.set(courseKey(c), (groups.get(courseKey(c)) || 0) + 1);
+  const ambiguous = ids.filter(
+    (id, i) =>
+      duplicateIds.has(id) || (groups.get(courseKey(data.courses[i])) || 0) > 1,
+  );
+  if (!ambiguous.length) return { data, ambiguous: [] as string[] };
+  const usedIds = new Set<string>();
+  const archived = new Set(data.archivedCourses || []);
+  const courses = data.courses.map((code, i) => {
+    const key = courseKey(code);
+    let label = code;
+    if (seen.has(key)) {
+      let n = 2;
+      do {
+        const suffix = " [legacy " + n++ + "]";
+        label = code.slice(0, 40 - suffix.length).trimEnd() + suffix;
+      } while (occupied.has(courseKey(label)));
+      occupied.add(courseKey(label));
+      archived.add(i);
+    }
+    seen.add(key);
+    if (label !== code || usedIds.has(ids[i])) ids[i] = crypto.randomUUID();
+    usedIds.add(ids[i]);
+    return label;
+  });
+  return {
+    ambiguous: [...new Set(ambiguous)],
+    data: {
+      ...data,
+      courses,
+      courseIds: ids,
+      archivedCourses: [...archived],
+      excluded: [...new Set([...(data.excluded || []), ...archived])],
+      blockedCourses: [
+        ...new Set([
+          ...(data.blockedCourses || []),
+          ...[...archived].map((i) => courses[i]),
+        ]),
+      ],
+      syncConfigVersion: (data.syncConfigVersion || 1) + 1,
+    },
+  };
+}
 
 export function initializeContract(data: Data): Data & Scope {
   if (data.semesterId && data.syncConfigVersion) {

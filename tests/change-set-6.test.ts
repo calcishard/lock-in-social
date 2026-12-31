@@ -4,7 +4,7 @@ import { readFileSync } from "node:fs";
 import { add, todayISO } from "@/app/dates";
 import { empty, newItem, type Data } from "@/app/model";
 import { initializeContract } from "@/app/sync/companion-contract";
-import { acceptBatch } from "@/app/sync/companion-batches";
+import { acceptBatch, reserveScan } from "@/app/sync/companion-batches";
 import { ingestCompanion, type Report } from "@/app/sync/companion";
 import {
   applyCompanionReport,
@@ -493,4 +493,128 @@ test("11 solo and room course eligibility distinguishes sync exclusions from arc
     false,
   );
   assert.equal(studyCourseEligible(data, 100), false);
+});
+
+test("05 a never-delivered older scan cannot withdraw a newer correction", () => {
+  const d = approved();
+  const base = acceptBatch(
+    d,
+    "initial",
+    batches(d, report([assignment]))[0],
+  ).data;
+  const firstScan = batches(base, report([assignment]))[0];
+  const ra = reserveScan(base, "device-a", "Avenue", firstScan.scanId);
+  const secondScan = batches(
+    ra.data,
+    report([{ ...assignment, date: "2027-01-22" }]),
+  )[0];
+  const rb = reserveScan(ra.data, "device-b", "Avenue", secondScan.scanId);
+  const a = { ...firstScan, scanGeneration: ra.scanGeneration };
+  const b = { ...secondScan, scanGeneration: rb.scanGeneration };
+  assert.equal(ra.scanGeneration, 1);
+  assert.equal(rb.scanGeneration, 2);
+  const renewed = reserveScan(rb.data, "device-a", "Avenue", a.scanId);
+  assert.equal(renewed.scanGeneration, 1);
+  assert.equal(renewed.changed, false);
+  const second = acceptBatch(rb.data, "device-b", b);
+  assert.equal(second.data.conflicts?.length, 1);
+  assert.throws(
+    () => acceptBatch(second.data, "device-a", a),
+    /scan superseded/,
+  );
+  assert.equal(second.data.conflicts?.[0].incoming.date, "2027-01-22");
+  assert.equal(acceptBatch(second.data, "device-b", b).changed, false);
+  const persisted = JSON.parse(JSON.stringify(second.data)) as Data;
+  assert.throws(() => acceptBatch(persisted, "device-a", a), /scan superseded/);
+  assert.throws(
+    () => acceptBatch(persisted, "device-a", { ...a, scanGeneration: 3 }),
+    /scan superseded/,
+  );
+});
+
+test("08 literal Closing date column survives parsing", () => {
+  const rows = parsePage(
+    {
+      status: "visible",
+      title: code + " Winter 2027",
+      tables: [
+        {
+          headers: ["Assignment", "Due Date", "Closing date", "Closing time"],
+          rows: [
+            [
+              { text: "Assignment 1" },
+              { text: "January 15, 2027 11:59pm" },
+              { text: "January 17, 2027" },
+              { text: "10:00" },
+            ],
+          ],
+        },
+      ],
+    },
+    cfg,
+    "Avenue",
+  );
+  assert.equal(rows[0]?.closingDate, "2027-01-17");
+  assert.equal(rows[0]?.closingTime, "10:00");
+});
+
+test("08 pending correction refreshes closing metadata with unchanged due date", () => {
+  const data = approved();
+  const first = applyCompanionReport(data, report([assignment])).data;
+  const row = {
+    ...assignment,
+    date: "2027-01-22",
+    closingDate: "2027-01-23",
+    closingTime: "10:00",
+  };
+  const pending = applyCompanionReport(first, report([row])).data;
+  const next = applyCompanionReport(
+    pending,
+    report([{ ...row, closingDate: "2027-01-26", closingTime: "12:00" }]),
+  ).data;
+  assert.equal(next.conflicts?.[0].incoming.closingDate, "2027-01-26");
+  assert.equal(next.conflicts?.[0].incoming.closingTime, "12:00");
+});
+
+test("09 a single event moved outside the semester removes only its stale future occurrence", async () => {
+  const d = setup();
+  const calendar = (date: string) =>
+    [
+      "BEGIN:VCALENDAR",
+      "VERSION:2.0",
+      "BEGIN:VEVENT",
+      "UID:single",
+      "SUMMARY:MATH 1ZB3 Lecture",
+      "DTSTART;TZID=America/Toronto:" + date + "T103000",
+      "DTEND;TZID=America/Toronto:" + date + "T112000",
+      "END:VEVENT",
+      "END:VCALENDAR",
+    ].join("\r\n");
+  const first = await parseCalendarResult(
+    calendar("20270319"),
+    "Mosaic",
+    -2,
+    d,
+  );
+  const item = { ...first.items[0], imported: true };
+  const previous = {
+    ...d,
+    items: [
+      item,
+      { ...item, id: "historical", date: "2027-01-15", status: "Attended" },
+      { ...item, id: "other-source", source: "Timetable" },
+    ],
+  };
+  const result = await parseCalendarResult(
+    calendar("20270519"),
+    "Mosaic",
+    -2,
+    d,
+  );
+  assert.equal(result.items.length, 0);
+  const next = reconcileCalendar(previous, result, "Mosaic", "2027-03-01");
+  assert.deepEqual(
+    next.data.items.map((i) => i.id),
+    ["historical", "other-source"],
+  );
 });

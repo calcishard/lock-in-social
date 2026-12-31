@@ -3,8 +3,8 @@ import { empty, type Data } from "@/app/model";
 import {
   initializeContract,
   configSignature,
-  replayLedgerVersion,
   stableCourseId,
+  repairCourseIdentities,
 } from "@/app/sync/companion-contract";
 import { valid } from "@/app/planner/validation";
 import { getAuthUser } from "@/app/server/auth";
@@ -12,7 +12,7 @@ import { summarize, summaryWrite } from "@/app/server/social-summary";
 import { milestones } from "@/app/social/achievements";
 import { getDb } from "@/db";
 import { members, privateState, semester } from "@/db/schema";
-import { and, eq } from "drizzle-orm";
+import { eq } from "drizzle-orm";
 
 import { accountNamespace } from "@/app/server/account-namespace";
 import { batch, query } from "@/db/sql";
@@ -110,21 +110,48 @@ export async function load(
     .from(semester)
     .where(eq(semester.owner, id));
   const data: Data = row ? JSON.parse(row.payload) : structuredClone(empty);
-  if (
-    row &&
-    (!data.semesterId ||
-      !data.syncConfigVersion ||
-      data.companionReplayVersion !== replayLedgerVersion)
-  ) {
-    const migrated = initializeContract(data);
-    const [saved] = await getDb()
-      .update(semester)
-      .set({ payload: JSON.stringify(migrated), revision: row.revision + 1 })
-      .where(and(eq(semester.owner, id), eq(semester.revision, row.revision)))
-      .returning({ revision: semester.revision });
-    if (saved) return { data: migrated, revision: saved.revision, owner: id };
-    if (retry) return load(id, false);
-    throw Error("Planner changed during migration. Retry.");
+  if (row) {
+    const initialized = initializeContract(data);
+    const repaired = repairCourseIdentities(initialized);
+    if (repaired.data !== data) {
+      const migrated = repaired.data;
+      const payload = JSON.stringify(migrated);
+      const nextRevision = row.revision + 1;
+      // Invalidate ambiguous legacy seat bindings in the very transaction
+      // that preserves their planner history under distinct course IDs.
+      const results = await batch([
+        query(
+          "UPDATE semester SET payload=?,revision=? WHERE owner=? AND revision=?",
+          payload,
+          nextRevision,
+          id,
+          row.revision,
+        ),
+        ...(repaired.ambiguous.length
+          ? [
+              query(
+                `UPDATE table_sessions SET course_id=NULL
+           WHERE handle IN (SELECT handle FROM members WHERE id=?)
+           AND semester_id=? AND course_id IN (${repaired.ambiguous.map(() => "?").join(",")})
+           AND changes()=1`,
+                id,
+                migrated.semesterId!,
+                ...repaired.ambiguous,
+              ),
+            ]
+          : []),
+        summaryWrite(
+          id,
+          nextRevision,
+          payload,
+          summarize(migrated, new Date()),
+        ),
+      ]);
+      if (results[0].rowsAffected)
+        return { data: migrated, revision: nextRevision, owner: id };
+      if (retry) return load(id, false);
+      throw Error("Planner changed during migration. Retry.");
+    }
   }
   return { data, revision: row?.revision ?? 0, owner: id };
 }
@@ -139,7 +166,12 @@ export async function loadPlanner(id: string) {
   const companionSources = Object.fromEntries(
     Object.entries(data.companionSources || {}).map(([source, status]) => [
       source,
-      { ...status, scan: undefined, scanHistory: undefined },
+      {
+        ...status,
+        scan: undefined,
+        scanHistory: undefined,
+        scanReservations: undefined,
+      },
     ]),
   );
   return {
@@ -258,7 +290,18 @@ export async function write(
     !reset
   ) {
     data.companionDraft = undefined;
-    data.companionSources = {};
+    data.companionSources = Object.fromEntries(
+      Object.entries(previous.data.companionSources || {}).map(
+        ([source, state]) => [
+          source,
+          {
+            approvedCourses: [],
+            issuedGeneration: state.issuedGeneration,
+            completedGeneration: state.completedGeneration,
+          },
+        ],
+      ),
+    );
   }
   data.earned = previous.data.earned ?? {};
   const now = new Date();

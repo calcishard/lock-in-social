@@ -1,14 +1,17 @@
 // Transport chunks stay below both server caps. Persist exact envelopes before upload.
+/** @param {number | undefined} [scanGeneration] */
 export function makeBatches(
   report,
   cfg,
   coverage,
   scanId = crypto.randomUUID(),
+  scanGeneration = undefined,
 ) {
   const base = {
     semesterId: cfg.semesterId,
     syncConfigVersion: cfg.syncConfigVersion,
     scanId,
+    ...(scanGeneration !== undefined ? { scanGeneration } : {}),
     source: report.source,
     outcome: report.outcome,
     coverage,

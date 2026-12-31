@@ -180,7 +180,7 @@ export async function clearBrowserPush(unregister = false) {
             body: JSON.stringify(
               "token" in pending
                 ? { cleanupToken: pending.token }
-                : { sub, remove: true },
+                : { endpointHash: pending.hash, remove: true },
             ),
             signal: AbortSignal.timeout(3500),
           });

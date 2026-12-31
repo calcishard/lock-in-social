@@ -3,14 +3,16 @@
 - Server owns semesterId (UUID, replaced on reset) and syncConfigVersion (increment on sync-scope changes, not study progress). Every report and approval includes both. Portal academic term is distinct from scheduling dates. Old extension writes must upgrade.
 - Every source tracks the latest attempt, last usable scan, approved course scope and last confirmed timestamp separately. Failed scans don't authorize anything. Only usable sources can be approved; new source/course pairs require review. Zero-unit discovery is opt-in on the server.
 - Planner IDs remain permanent. Provider IDs are scoped to source, semester, course, kind and stable portal identity; ambiguous legacy matches are not merged by title. Existing title-based exclusions remain honored.
-- Reports are chunked into bounded, sequential batches with scanId, sequence, final marker and coverage metadata. Acknowledged batches are persisted; retries replay the same acknowledgment, and out-of-order submissions fail. Only the completed transport is processed as a report; transport completion is not evidence of complete portal coverage. Limits/failures must remain visible. Course discovery may exceed the active planner's 16-course limit; review must select at most 16.
+- Reports are chunked into bounded, sequential batches with scanId, scanGeneration, sequence, final marker and coverage metadata. Acknowledged batches are persisted. Exact retries of the current scan and six recent archived final acknowledgements replay the original receipt; older archived scans and superseded first deliveries are rejected as `scan superseded`. Out-of-order submissions fail. Only the completed transport is processed as a report; transport completion is not evidence of complete portal coverage. Limits/failures must remain visible. Course discovery may exceed the active planner's 16-course limit; review must select at most 16.
 - Existing JSON snapshots are migrated additively and protected by revision CAS. The companion data itself remains in the JSON snapshot. Course/record selections, prior planner data and legacy exclusions are retained.
 
 ## Wire format and recovery
 
-Paired config and authorization requests carry the device ID, `contract=2.1`, and `origin` (the packaged HTTPS origin). Responses include the same contract, origin and `protocol: 2`, an expiring server-issued `scanToken`,
-`semesterId`, `syncConfigVersion`, and the resolved `portalTerm` /
-`portalStart`. Send one source per sync request:
+Paired config and authorization requests carry the device ID, `contract=2.1`, and `origin` (the packaged HTTPS origin). Responses include the same contract, origin and `protocol: 2`, an expiring server-issued `scanToken`, `scanExpires`, `semesterId`, and `syncConfigVersion`.
+Full status responses include the resolved `portalTerm` and `portalStart`, along with course configuration and receipts.
+Authorization-only responses omit `portalTerm` and `portalStart`; they renew the device token without changing the scan generation.
+Before reading a source, send `GET ?authorize=1&source=Avenue&scanId=<UUID>` with the paired parameters. This reserves a server-issued monotonic `scanGeneration` for that owner, semester, source and device/scan ID. Repeating the same reservation returns its original generation while retained. A new scan uses a new UUID; the latest 32 reservations are retained per source, so an older evicted reservation fails closed. Do not reserve again during token renewal or replay. Persist the issued generation in each batch.
+Send one source per sync request:
 
 ```json
 {
@@ -24,6 +26,7 @@ Paired config and authorization requests carry the device ID, `contract=2.1`, an
     "semesterId": "<server UUID>",
     "syncConfigVersion": 1,
     "scanId": "<scan UUID>",
+    "scanGeneration": 1,
     "sequence": 0,
     "final": true,
     "source": "Avenue",
@@ -45,7 +48,7 @@ Each batch is at most 400 rows and 450,000 encoded bytes. Total scan counts
 are checked before final processing. The scan buffer and acknowledgements
 are stored atomically under the same revision guard as the planner; the
 website and paired config get status summaries, not the staging buffer.
-A lost acknowledgement is retried with the identical envelope. Use the
+A lost acknowledgement is retried with the identical envelope and generation. A scan from an older generation cannot supersede a newer completed scan, even on its first delivery. Pre-generation pending envelopes must be replaced by a fresh scan. Use the
 website's **Discard incomplete scan** control only if the browser cannot
 resume; it drops that scan's temporary rows, not existing planner items.
 The 1.9 MB planner and 16-course limits remain explicit. A partial scan

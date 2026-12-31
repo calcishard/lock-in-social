@@ -18,6 +18,7 @@ import {
 import {
   acceptBatch,
   discardScan,
+  reserveScan,
   type Batch,
 } from "@/app/sync/companion-batches";
 import { excludedCourse } from "@/app/sync/exclusions";
@@ -85,12 +86,53 @@ export async function GET(req: Request) {
       return (await pairedDevice(me.id, paired))
         ? json({ message: "semester changed." }, 409)
         : revoked();
+    const source = params.get("source") as Report["source"] | null;
+    const scanId = params.get("scanId");
+    let scanGeneration: number | undefined;
+    if (source || scanId) {
+      if (
+        !source ||
+        !scanId ||
+        !uuid.test(scanId) ||
+        !["Avenue", "Mosaic", "ChildsMath"].includes(source)
+      )
+        return json({ message: "Invalid scan authorization." }, 400);
+      for (let attempt = 0; attempt < 2; attempt++) {
+        const previous = await load(me.id);
+        if (
+          previous.data.semesterId !== scope.semesterId ||
+          previous.data.syncConfigVersion !== scope.syncConfigVersion
+        )
+          return json({ message: "sync configuration changed" }, 409);
+        try {
+          const reserved = reserveScan(previous.data, paired, source, scanId);
+          if (
+            !reserved.changed ||
+            (await write(previous, reserved.data, undefined, {
+              solo: previous.data.solo,
+              device: { id: paired, token: context.token },
+            }))
+          ) {
+            scanGeneration = reserved.scanGeneration;
+            break;
+          }
+        } catch (e) {
+          const message =
+            e instanceof Error ? e.message : "Could not authorize scan.";
+          return json({ message }, /superseded/i.test(message) ? 409 : 503);
+        }
+      }
+      if (scanGeneration === undefined)
+        return json({ message: "Planner changed. Retry authorization." }, 409);
+      if (!(await pairedDevice(me.id, paired))) return revoked();
+    }
     return json({
       handle: me.handle,
       ...companionRelease(),
       ...scope,
       scanToken: context.token,
       scanExpires: context.expires,
+      scanGeneration,
     });
   }
   const config = await load(me.id);
@@ -119,7 +161,12 @@ export async function GET(req: Request) {
       Object.entries(config.data.companionSources || {}).map(
         ([source, status]) => [
           source,
-          { ...status, scan: undefined, scanHistory: undefined },
+          {
+            ...status,
+            scan: undefined,
+            scanHistory: undefined,
+            scanReservations: undefined,
+          },
         ],
       ),
     ),
@@ -267,6 +314,17 @@ export async function POST(req: Request) {
   if (!(await pairedDevice(me.id, body.device))) return revoked();
   if (body.protocol !== protocol || !body.batch)
     return json({ message: "Update Lock In Companion before syncing." }, 426);
+  if (
+    !Number.isSafeInteger(body.batch.scanGeneration) ||
+    body.batch.scanGeneration! <= 0
+  )
+    return json(
+      {
+        message:
+          "Scan generation required. Update Lock In Companion and start a new scan.",
+      },
+      400,
+    );
   try {
     for (let attempt = 0; attempt < 2; attempt++) {
       if (!(await pairedDevice(me.id, body.device))) return revoked();

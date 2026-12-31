@@ -154,7 +154,13 @@ test("01/17 bridge carries the same origin and contract on paired config and sca
     };
     await siteRequest(
       "get",
-      { ...claim, device: "fixture", authorize: true },
+      {
+        ...claim,
+        device: "fixture",
+        authorize: true,
+        source: "Avenue",
+        scanId: "fixture-scan",
+      },
       "fixture",
     );
     await siteRequest(
@@ -172,6 +178,8 @@ test("01/17 bridge carries the same origin and contract on paired config and sca
     assert.equal(params.get("contract"), claim.contract);
     assert.equal(params.get("origin"), claim.origin);
     assert.equal(params.get("authorize"), "1");
+    assert.equal(params.get("source"), "Avenue");
+    assert.equal(params.get("scanId"), "fixture-scan");
     const upload = JSON.parse(String(requests[1].options?.body));
     assert.equal(upload.contract, claim.contract);
     assert.equal(upload.origin, claim.origin);
@@ -181,4 +189,15 @@ test("01/17 bridge carries the same origin and contract on paired config and sca
   } finally {
     globalThis.fetch = old;
   }
+});
+
+test("17 documents separate authorization shape and six archived scan receipts", async () => {
+  const doc = await readFile("docs/companion-contract.md", "utf8");
+  assert.match(
+    doc,
+    /authorization-only[^\n]*omit[^\n]*portalTerm[^\n]*portalStart/i,
+  );
+  assert.match(doc, /six recent archived final acknowledgements/i);
+  assert.match(doc, /scan superseded/);
+  assert.match(doc, /"scanGeneration"/);
 });

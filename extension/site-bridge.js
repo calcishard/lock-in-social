@@ -10,6 +10,8 @@ export async function siteRequest(action, body, handle) {
     if (action === "get") {
       if (body?.device) params.set("device", body.device);
       if (body?.authorize) params.set("authorize", "1");
+      if (body?.source) params.set("source", body.source);
+      if (body?.scanId) params.set("scanId", body.scanId);
       if (body?.contract) params.set("contract", body.contract);
       if (body?.origin) params.set("origin", body.origin);
     }

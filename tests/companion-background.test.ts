@@ -8,7 +8,7 @@ import {
   initializeContract,
   configSignature,
 } from "@/app/sync/companion-contract";
-import { acceptBatch } from "@/app/sync/companion-batches";
+import { acceptBatch, reserveScan } from "@/app/sync/companion-batches";
 import { collectVisible } from "../extension/collector.js";
 
 const A = "https://avenue.cllmcmaster.ca";
@@ -390,7 +390,12 @@ test("paired browser automatically checks new portal work with all tabs closed",
         const url = tabs.get(target.tabId)!;
         if (url.startsWith(S)) {
           const [action, raw, handle] = args;
-          const payload = raw as { device: string; batch: Batch };
+          const payload = raw as {
+            device: string;
+            batch: Batch;
+            source?: Batch["source"];
+            scanId?: string;
+          };
           if (action === "appearance") {
             assert.equal(handle, "synthetic");
             return [
@@ -402,7 +407,20 @@ test("paired browser automatically checks new portal work with all tabs closed",
             ];
           }
           if (action === "disconnect") return [{ result: { ok: true } }];
-          if (action === "get")
+          if (action === "get") {
+            let scanGeneration: number | undefined;
+            if (payload?.source && payload.scanId) {
+              const reservation = reserveScan(
+                read(),
+                payload.device,
+                payload.source,
+                payload.scanId,
+              );
+              scanGeneration = reservation.scanGeneration;
+              db.prepare("UPDATE planner SET data = ?").run(
+                JSON.stringify(reservation.data),
+              );
+            }
             return [
               {
                 result: {
@@ -413,6 +431,7 @@ test("paired browser automatically checks new portal work with all tabs closed",
                     contract: "2.1",
                     origin: S,
                     scanToken: "fixture-token",
+                    scanGeneration,
                     semesterId: read().semesterId,
                     syncConfigVersion: read().syncConfigVersion,
                     courses: read().courses,
@@ -424,6 +443,7 @@ test("paired browser automatically checks new portal work with all tabs closed",
                 },
               },
             ];
+          }
           if (action === "pair")
             return [
               {
@@ -666,10 +686,25 @@ test("paired browser automatically checks new portal work with all tabs closed",
     assert.equal(read().items.length, beforeBatch);
     assert.equal(storage.pendingBatches.Avenue[0].sequence, 1);
     const scanId = storage.pendingBatches.Avenue[0].scanId;
+    const scanGeneration = storage.pendingBatches.Avenue[0].scanGeneration;
+    assert.ok(scanGeneration && scanGeneration > 0);
+    assert.ok(
+      storage.pendingBatches.Avenue.every(
+        (b) => b.scanGeneration === scanGeneration,
+      ),
+    );
     await tick(330);
     assert.equal(storage.pendingBatches.Avenue.length, 0);
     assert.equal(read().items.length, beforeBatch + 801);
     assert.equal(read().companionSources?.Avenue?.scan?.id, scanId);
+    assert.equal(
+      read().companionSources?.Avenue?.scan?.generation,
+      scanGeneration,
+    );
+    assert.equal(
+      read().companionSources?.Avenue?.issuedGeneration,
+      scanGeneration,
+    );
     for (const url of [
       A + "/d2l/home",
       A + "/d2l/lms/dropbox/dropbox.d2l?ou=100",

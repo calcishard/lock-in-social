@@ -588,7 +588,7 @@ export function parsePage(page, cfg, source) {
     ]);
     const di = dueColumn;
     const ciClose = field(h, [
-      /^(closes?(?: date)?|end date|available until)( (?:and|&) time)?$/i,
+      /^((?:closes?|closing)(?: date)?|end date|available until)( (?:and|&) time)?$/i,
     ]);
     const ti = field(h, [/^(?:due|deadline) time$/i]);
     const closeTime = field(h, [/^(?:closing|closes?|end) time$/i]);
