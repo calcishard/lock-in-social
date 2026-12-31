@@ -1,3 +1,4 @@
+import { effectiveNonTeachingDates } from "@/app/academic-calendar/integration";
 import { portalRecord } from "@/extension/record-contract";
 import { validPortalQuery } from "@/extension/portal-link";
 import { isCourseCode } from "@/extension/course-code";
@@ -112,7 +113,10 @@ export function validated(row: CourseRecord, source: Source, data: Data): Item {
     throw Error("Unmatched course");
   if ((isWork(raw.type) || raw.type === "Class") && !raw.date)
     throw Error("No date");
-  if (raw.schedulePattern && data.nonTeachingDates?.includes(raw.date || ""))
+  if (
+    raw.schedulePattern &&
+    effectiveNonTeachingDates(data).includes(raw.date || "")
+  )
     throw Error("Non-teaching date");
   if (raw.date && !validTermDate(raw.date, data)) throw Error("Other term");
   if (

@@ -102,6 +102,8 @@ const serverFields = [
   "companionSources",
   "companionDraft",
   "companionReviewed",
+  "academicCalendar",
+  "academicCalendarHeld",
 ] as const;
 function editable(data: Data) {
   const fields = { ...data };
@@ -138,6 +140,8 @@ export function reconcile(base: Data, draft: Data, remote: Data): Data | null {
       companionSources,
       companionDraft,
       companionReviewed,
+      academicCalendar,
+      academicCalendarHeld,
       ...r
     } = remote;
     return {
@@ -155,6 +159,8 @@ export function reconcile(base: Data, draft: Data, remote: Data): Data | null {
       companionSources,
       companionDraft,
       companionReviewed,
+      academicCalendar,
+      academicCalendarHeld,
     };
   } catch (error) {
     if (error !== overlap) throw error;

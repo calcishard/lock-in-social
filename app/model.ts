@@ -37,6 +37,7 @@ export type Item = {
   closingTime?: string;
   calendarOccurrence?: string;
   schedulePattern?: boolean;
+  calendarException?: boolean;
   status: string;
   source: string;
   url: string;
@@ -91,6 +92,9 @@ export type Data = {
   companionReplayVersion?: number;
   portalTerm?: string;
   nonTeachingDates?: string[];
+  useAcademicCalendar?: boolean;
+  academicCalendar?: import("@/app/academic-calendar/integration").AppliedCalendar;
+  academicCalendarHeld?: import("@/app/academic-calendar/integration").HeldClass[];
   companionSources?: import("@/app/sync/companion-contract").SourceStates;
   practice?: Question[];
   attempts?: Attempt[];

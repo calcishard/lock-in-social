@@ -444,7 +444,10 @@ function mosaic(table, cfg, context, confirmed) {
     ) {
       const date = new Date(stamp);
       if (days.size && !days.has(date.getUTCDay())) continue;
-      if (cfg.nonTeachingDates?.includes(date.toISOString().slice(0, 10)))
+      if (
+        from.date !== to.date &&
+        cfg.nonTeachingDates?.includes(date.toISOString().slice(0, 10))
+      )
         continue;
       out.push({
         course: c,

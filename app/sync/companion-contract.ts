@@ -1,3 +1,4 @@
+import { effectiveNonTeachingDates } from "@/app/academic-calendar/integration";
 import type { Data } from "@/app/model";
 import type { Report, Receipt, Source, Outcome } from "./companion";
 import type { CourseRecord } from "./imports";
@@ -237,7 +238,7 @@ export function configSignature(data: Data) {
     data.start,
     data.finish,
     data.portalTerm,
-    data.nonTeachingDates,
+    effectiveNonTeachingDates(data),
     data.zone,
     data.autoCourses,
     data.courses,

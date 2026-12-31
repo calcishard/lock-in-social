@@ -1,6 +1,14 @@
 {
   "framework": "nextjs",
-  "buildCommand": "npm run build && if [ \"$VERCEL_ENV\" = preview ]; then npm run db:migrate; fi",
+  "buildCommand": "npm run build && if [ \"$VERCEL_ENV\" = preview ]; then npm run db:migrate && npm run calendar:refresh:preview; fi",
   "installCommand": "npm ci",
-  "regions": ["iad1"]
+  "regions": [
+    "iad1"
+  ],
+  "crons": [
+    {
+      "path": "/api/cron/academic-calendar",
+      "schedule": "0 10 * * *"
+    }
+  ]
 }

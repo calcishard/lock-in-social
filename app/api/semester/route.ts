@@ -64,6 +64,15 @@ export async function PUT(req: Request) {
   for (const i of data.items) {
     const saved = byId.get(i.id);
     i.providerRecordId = saved?.providerRecordId;
+    i.calendarException =
+      saved?.calendarException ||
+      (saved?.schedulePattern &&
+        saved.type === "Class" &&
+        ["date", "time", "end", "room", "title"].some(
+          (key) =>
+            i[key as keyof typeof i] !== saved[key as keyof typeof saved],
+        )) ||
+      undefined;
     i.providerConfidence = saved?.providerConfidence;
     i.providerAliases = saved?.providerAliases;
     if (
@@ -86,6 +95,7 @@ export async function PUT(req: Request) {
       i.checkedAt = saved?.checkedAt;
     }
   }
+  const submittedItems = data.items;
   let result: Awaited<ReturnType<typeof write>>;
   try {
     result = await write(old, data);
@@ -113,6 +123,8 @@ export async function PUT(req: Request) {
         semesterId: data.semesterId,
         syncConfigVersion: data.syncConfigVersion,
         portalTerm: data.portalTerm,
+        academicCalendar: data.academicCalendar ?? null,
+        calendarItems: data.items !== submittedItems ? data.items : undefined,
       })
     : json(null, 409);
 }
@@ -131,6 +143,7 @@ export async function POST(req: Request) {
     confirm?: string;
     term?: string;
     portalTerm?: string;
+    useAcademicCalendar?: boolean;
     start?: string;
     finish?: string;
     zone?: string;
@@ -156,6 +169,7 @@ export async function POST(req: Request) {
     ...structuredClone(empty),
     term: body.term ?? "",
     portalTerm: body.portalTerm,
+    useAcademicCalendar: body.useAcademicCalendar,
     start: body.start ?? "",
     finish: body.finish ?? "",
     zone: body.zone ?? old.data.zone,

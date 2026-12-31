@@ -136,3 +136,14 @@ export const photoWrites = sqliteTable(
   },
   (t) => [primaryKey({ columns: [t.owner, t.operation] })],
 );
+
+// One public-data snapshot shared by all students; refresh attempts are leased.
+export const academicCalendars = sqliteTable("academic_calendars", {
+  university: text("university").primaryKey(),
+  generation: integer("generation").notNull(),
+  revision: integer("revision").notNull(),
+  payload: text("payload").notNull(),
+  status: text("status").notNull(),
+  attemptedAt: integer("attempted_at").notNull(),
+  verifiedAt: integer("verified_at"),
+});

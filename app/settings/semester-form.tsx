@@ -1,5 +1,15 @@
+import {
+  calendarSource,
+  calendarZone,
+  planningDates,
+  unavailableCalendar,
+  university,
+  type AcademicTerm,
+  type CalendarSnapshot,
+} from "@/app/academic-calendar/model";
+import { suggestedTerm } from "@/app/academic-calendar/presets";
 import SignOut from "@/app/settings/sign-out";
-import { deviceKey, post } from "@/app/client";
+import { api, deviceKey, post } from "@/app/client";
 import { add, days, todayISO } from "@/app/dates";
 import { type Data } from "@/app/model";
 import type { SaveState } from "@/app/planner/use-planner";
@@ -7,7 +17,7 @@ import { defaultPortalTerm } from "@/app/sync/companion-contract";
 import { defaultTimes } from "@/app/planner/study-plan";
 import type { Viewer } from "@/app/social/use-friends";
 import { Plus, X } from "lucide-react";
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 
 export function SettingsForm({
   data,
@@ -50,7 +60,69 @@ export function SettingsForm({
   );
   const [start, begin] = useState(() => data.start || todayISO(initialZone));
   const [end, finish] = useState(data.finish || add(start, 120));
-  const [portalTerm, setPortalTerm] = useState(data.portalTerm || "");
+  const [portalTerm, setPortalTerm] = useState(
+    data.portalTerm || defaultPortalTerm(start),
+  );
+  const [calendar, setCalendar] =
+    useState<CalendarSnapshot>(unavailableCalendar);
+  const [calendarLoading, setCalendarLoading] = useState(true);
+  const [useCalendar, setUseCalendar] = useState(
+    data.useAcademicCalendar === true,
+  );
+  const termInput = useRef<HTMLInputElement>(null);
+  const schoolInput = useRef<HTMLInputElement>(null);
+  const [zone, setZone] = useState(initialZone);
+  const touched = useRef(false);
+  const selected = calendar.terms.find((t) => t.key === portalTerm);
+  const applyPreset = (preset: AcademicTerm) => {
+    const dates = planningDates(preset);
+    setPortalTerm(preset.key);
+    begin(dates.start);
+    finish(dates.finish);
+    if (termInput.current) termInput.current.value = preset.key;
+    if (schoolInput.current) schoolInput.current.value = university;
+    setZone(calendarZone);
+    setUseCalendar(preset.session === "standard");
+  };
+  useEffect(() => {
+    let active = true;
+    void api("/api/academic-calendar", {
+      cache: "no-store",
+      signal: AbortSignal.timeout(10000),
+    })
+      .then(async (response) => {
+        if (!response.ok) throw Error("Calendar unavailable");
+        const snapshot = (await response.json()) as CalendarSnapshot;
+        if (!active) return;
+        setCalendar(snapshot);
+        const preset = suggestedTerm(snapshot.terms, todayISO(calendarZone));
+        if (
+          first &&
+          !data.start &&
+          !touched.current &&
+          preset &&
+          preset.session === "standard"
+        ) {
+          const dates = planningDates(preset);
+          setPortalTerm(preset.key);
+          begin(dates.start);
+          finish(dates.finish);
+          if (termInput.current) termInput.current.value = preset.key;
+          if (schoolInput.current) schoolInput.current.value = university;
+          setZone(calendarZone);
+          setUseCalendar(true);
+        }
+      })
+      .catch(() => {
+        if (active) setCalendar(unavailableCalendar);
+      })
+      .finally(() => {
+        if (active) setCalendarLoading(false);
+      });
+    return () => {
+      active = false;
+    };
+  }, [first, data.start]);
   return (
     <section className="card formCard">
       <header>
@@ -58,9 +130,13 @@ export function SettingsForm({
       </header>
       <form
         aria-busy={saving}
-        onChange={() => setSubmitted(false)}
+        onChange={() => {
+          touched.current = true;
+          setSubmitted(false);
+        }}
         onSubmit={(e) => {
           e.preventDefault();
+          touched.current = true;
           if (saving || resetting) return;
           setSubmitted(false);
           const f = new FormData(e.currentTarget),
@@ -115,6 +191,15 @@ export function SettingsForm({
             return note(
               "Use confirmed non-teaching dates within the term (YYYY-MM-DD).",
             );
+          if (
+            data.semesterId &&
+            portalTerm !== data.portalTerm &&
+            data.portalTerm &&
+            !confirm(
+              "Change the academic portal term? Previous import approvals will be cleared.",
+            )
+          )
+            return;
           const today = todayISO(val("zone"));
           const removed = new Set(
             data.items
@@ -146,7 +231,8 @@ export function SettingsForm({
             autoCourses: automatic,
             names,
             term: val("term"),
-            portalTerm: portalTerm || defaultPortalTerm(start),
+            portalTerm,
+            useAcademicCalendar: useCalendar,
             nonTeachingDates: breaks,
             items: data.items.filter((i) => !removed.has(i.id)),
             conflicts: data.conflicts?.filter((q) => !removed.has(q.oldId)),
@@ -167,12 +253,19 @@ export function SettingsForm({
           <label>
             McMaster portal term
             <select
-              value={portalTerm || defaultPortalTerm(start)}
-              onChange={(e) => setPortalTerm(e.target.value)}
+              value={portalTerm}
+              onChange={(e) => {
+                const key = e.target.value;
+                setPortalTerm(key);
+                const preset = calendar.terms.find((t) => t.key === key);
+                if (first && !data.semesterId && preset) applyPreset(preset);
+                else if (!preset) setUseCalendar(false);
+              }}
             >
               {[
                 ...new Set([
-                  portalTerm || defaultPortalTerm(start),
+                  portalTerm,
+                  ...calendar.terms.map((t) => t.key),
                   ...Array.from(
                     { length: 3 },
                     (_, i) => Number(start.slice(0, 4)) + i - 1,
@@ -185,6 +278,76 @@ export function SettingsForm({
               ))}
             </select>
           </label>
+          <div>
+            <small>
+              <a href={calendarSource} target="_blank" rel="noreferrer">
+                McMaster Registrar calendar
+              </a>
+              {" · "}
+              {calendarLoading
+                ? "Checking…"
+                : calendar.verifiedAt
+                  ? (calendar.status === "failed"
+                      ? "Refresh failed; using last verified dates"
+                      : "Last verified") +
+                    " " +
+                    new Date(calendar.verifiedAt).toLocaleDateString()
+                  : "Not verified — enter your own planning dates."}
+            </small>
+            {selected && (
+              <>
+                <p>
+                  <small>
+                    Classes {selected.classes.start} – {selected.classes.end}
+                    {selected.exams
+                      ? "; exams through " + selected.exams.end
+                      : ""}
+                    .
+                    {selected.session === "full-term"
+                      ? " Full-term summer dates only; shorter sessions differ."
+                      : ""}
+                    {selected.exceptions.map(
+                      (r) =>
+                        " · " +
+                        r.label +
+                        ": " +
+                        r.start +
+                        (r.start === r.end ? "" : " – " + r.end),
+                    )}
+                  </small>
+                </p>
+                <button
+                  type="button"
+                  className="ghost"
+                  onClick={() => {
+                    if (
+                      (!data.semesterId && first) ||
+                      confirm(
+                        "Replace the planning dates with the official preset?",
+                      )
+                    )
+                      applyPreset(selected);
+                  }}
+                >
+                  Use official planning dates
+                </button>
+              </>
+            )}
+            <label className="check">
+              <input
+                type="checkbox"
+                checked={useCalendar}
+                disabled={!selected && !data.useAcademicCalendar}
+                onChange={(e) => setUseCalendar(e.target.checked)}
+              />
+              Apply standard McMaster non-teaching dates to recurring Mosaic
+              classes
+            </label>
+            <small>
+              Leave off if your program or session follows a different calendar.
+              One-off meetings and recorded attendance are retained.
+            </small>
+          </div>
           <label>
             Confirmed non-teaching dates (optional)
             <textarea
@@ -204,6 +367,7 @@ export function SettingsForm({
                 required
                 maxLength={60}
                 name="term"
+                ref={termInput}
                 defaultValue={data.term || "My semester"}
                 placeholder="e.g. Spring term"
               />
@@ -213,6 +377,7 @@ export function SettingsForm({
               <input
                 maxLength={100}
                 name="school"
+                ref={schoolInput}
                 defaultValue={data.school}
                 placeholder="Your school"
               />
@@ -228,7 +393,7 @@ export function SettingsForm({
                 onChange={(e) => {
                   const d = e.target.value;
                   begin(d);
-                  if (d && first) finish(add(d, 120));
+                  if (d && first && !selected) finish(add(d, 120));
                 }}
               />
             </label>
@@ -246,7 +411,11 @@ export function SettingsForm({
           <div className="pair">
             <label>
               Time zone
-              <select name="zone" defaultValue={initialZone}>
+              <select
+                name="zone"
+                value={zone}
+                onChange={(e) => setZone(e.target.value)}
+              >
                 {zones.map((z) => (
                   <option key={z}>{z}</option>
                 ))}
@@ -450,7 +619,8 @@ export function SettingsForm({
                     confirm: "RESET",
                     semesterId: data.semesterId,
                     revision,
-                    portalTerm: portalTerm || defaultPortalTerm(start),
+                    portalTerm,
+                    useAcademicCalendar: useCalendar,
                     term: String(f.get("term") || "").trim(),
                     school: String(f.get("school") || ""),
                     zone: String(f.get("zone") || ""),

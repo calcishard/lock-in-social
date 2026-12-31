@@ -1,3 +1,5 @@
+import { readCalendar } from "@/app/academic-calendar/store";
+import { reconcileAcademicCalendar } from "@/app/academic-calendar/integration";
 import { todayISO } from "@/app/dates";
 import { empty, type Data } from "@/app/model";
 import {
@@ -12,7 +14,7 @@ import { summarize, summaryWrite } from "@/app/server/social-summary";
 import { milestones } from "@/app/social/achievements";
 import { getDb } from "@/db";
 import { members, privateState, semester } from "@/db/schema";
-import { eq } from "drizzle-orm";
+import { eq, sql } from "drizzle-orm";
 
 import { accountNamespace } from "@/app/server/account-namespace";
 import { batch, query } from "@/db/sql";
@@ -94,10 +96,22 @@ export async function keepTerm(
 
 export async function readRevision(id: string) {
   const row = await getDb()
-    .select({ revision: semester.revision })
+    .select({
+      revision: semester.revision,
+      enabled: sql<number>`json_extract(${semester.payload}, '$.useAcademicCalendar')`,
+    })
     .from(semester)
     .where(eq(semester.owner, id))
     .get();
+  if (row?.enabled) {
+    const changed = await query(
+      `SELECT 1 FROM semester s JOIN academic_calendars a ON a.university='mcmaster'
+      WHERE s.owner=? AND a.revision != COALESCE(json_extract(s.payload,'$.academicCalendar.revision'),0)
+      AND EXISTS(SELECT 1 FROM json_each(a.payload) t WHERE json_extract(t.value,'$.key')=json_extract(s.payload,'$.portalTerm'))`,
+      id,
+    ).first();
+    if (changed) return (await load(id)).revision;
+  }
   return row?.revision ?? 0;
 }
 
@@ -153,7 +167,23 @@ export async function load(
       throw Error("Planner changed during migration. Retry.");
     }
   }
-  return { data, revision: row?.revision ?? 0, owner: id };
+  const current = { data, revision: row?.revision ?? 0, owner: id };
+  if (row && data.useAcademicCalendar) {
+    const calendar = await readCalendar().catch(() => undefined);
+    const next = reconcileAcademicCalendar(data, calendar);
+    if (next !== data) {
+      const updated = { ...data };
+      const result = await write(current, updated, undefined, {
+        solo: data.solo,
+        calendarRefresh: true,
+      });
+      if (result)
+        return { data: updated, revision: result.revision, owner: id };
+      if (retry) return load(id, false);
+      throw Error("Planner changed during calendar reconciliation. Retry.");
+    }
+  }
+  return current;
 }
 
 // Only the planner and export need legacy location keys. Never put coordinates
@@ -175,7 +205,12 @@ export async function loadPlanner(id: string) {
     ]),
   );
   return {
-    data: { ...data, companionSources, rooms: Object.keys(places ?? {}) },
+    data: {
+      ...data,
+      academicCalendarHeld: undefined,
+      companionSources,
+      rooms: Object.keys(places ?? {}),
+    },
     revision,
   };
 }
@@ -210,6 +245,7 @@ export async function write(
     solo: Data["solo"];
     handle?: string;
     newCourseIds?: boolean;
+    calendarRefresh?: boolean;
     device?: { id: string; token: string };
     finishSeat?: {
       handle: string;
@@ -224,6 +260,37 @@ export async function write(
   data.tables = table ?? previous.data.tables;
   data.solo = options ? options.solo : previous.data.solo;
   const reset = options?.newCourseIds;
+  // Server-controlled calendar snapshots and held records cannot be supplied
+  // by a stale client or a fabricated planner payload.
+  data.academicCalendar = reset ? undefined : previous.data.academicCalendar;
+  data.academicCalendarHeld = reset
+    ? undefined
+    : previous.data.academicCalendarHeld;
+  const calendar = data.useAcademicCalendar
+    ? await readCalendar().catch(() => undefined)
+    : undefined;
+  if (
+    data.useAcademicCalendar ||
+    data.academicCalendar ||
+    data.academicCalendarHeld
+  ) {
+    const next = reconcileAcademicCalendar(data, calendar);
+    // If the global snapshot changed after this scope was loaded, do not accept
+    // uploads or approvals under a stale effective calendar. A fresh load
+    // will reconcile the calendar first and advance the planner/config revision.
+    if (
+      !reset &&
+      !options?.calendarRefresh &&
+      previous.data.useAcademicCalendar &&
+      data.useAcademicCalendar &&
+      previous.data.portalTerm === data.portalTerm &&
+      JSON.stringify(next.academicCalendar?.dates) !==
+        JSON.stringify(previous.data.academicCalendar?.dates)
+    )
+      return undefined;
+    Object.assign(data, next);
+    if (!valid(data)) throw Error("Please check the planner details.");
+  }
   if (reset && previous.data.solo) return undefined;
   if (
     !reset &&
@@ -313,6 +380,14 @@ export async function write(
   // All guards, the backup, and any seat consumption share one write transaction.
   const guards = ["NOT EXISTS(SELECT 1 FROM account_deletions WHERE owner=?)"];
   const args: (string | number)[] = [id];
+  // Couple the planner write to the global revision read above. This prevents
+  // a calendar refresh completing between validation and the SQL commit.
+  if (calendar?.revision) {
+    guards.push(
+      "EXISTS(SELECT 1 FROM academic_calendars WHERE university='mcmaster' AND revision=?)",
+    );
+    args.push(calendar.revision);
+  }
   if (reset) {
     guards.push(
       "EXISTS(SELECT 1 FROM semester WHERE owner=? AND json_extract(payload,'$.semesterId')=?)",

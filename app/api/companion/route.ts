@@ -1,3 +1,4 @@
+import { effectiveNonTeachingDates } from "@/app/academic-calendar/integration";
 import { query } from "@/db/sql";
 import { getAuthUser } from "@/app/server/auth";
 import { boundedJson } from "@/app/server/request-json";
@@ -155,7 +156,7 @@ export async function GET(req: Request) {
     semesterId: config.data.semesterId,
     syncConfigVersion: config.data.syncConfigVersion,
     portalTerm: config.data.portalTerm,
-    nonTeachingDates: config.data.nonTeachingDates || [],
+    nonTeachingDates: effectiveNonTeachingDates(config.data),
     portalStart: portalStart(config.data),
     sources: Object.fromEntries(
       Object.entries(config.data.companionSources || {}).map(

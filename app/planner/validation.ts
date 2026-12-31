@@ -51,6 +51,8 @@ export function valid(data: Data) {
         (!Array.isArray(data.blockedItems) ||
           data.blockedItems.length > 20000 ||
           !data.blockedItems.every((k) => str(k, 4096)))) ||
+      (data.useAcademicCalendar !== undefined &&
+        typeof data.useAcademicCalendar !== "boolean") ||
       (data.nonTeachingDates !== undefined &&
         (!Array.isArray(data.nonTeachingDates) ||
           data.nonTeachingDates.length > 100 ||

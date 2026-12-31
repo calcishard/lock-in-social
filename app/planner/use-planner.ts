@@ -27,6 +27,8 @@ type Saved = {
   semesterId?: string;
   syncConfigVersion?: number;
   portalTerm?: string;
+  academicCalendar?: Data["academicCalendar"] | null;
+  calendarItems?: Data["items"];
 };
 
 // The database remains authoritative. Revision notifications contain no planner data.
@@ -230,14 +232,29 @@ export function usePlanner() {
           semesterId: saved.semesterId,
           syncConfigVersion: saved.syncConfigVersion,
           portalTerm: saved.portalTerm,
+          academicCalendar:
+            saved.academicCalendar === null
+              ? undefined
+              : (saved.academicCalendar ?? value.academicCalendar),
+          items: saved.calendarItems ?? value.items,
         };
         const queued: Data = pending.current || value;
         adoptSnapshot({ revision: saved.revision, data: canonical });
+        const queuedReconciled =
+          queued !== value && saved.calendarItems
+            ? reconcile(value, queued, canonical)
+            : undefined;
+        if (queuedReconciled === null) {
+          pending.current = queued;
+          blocked.current = true;
+          status("conflict");
+          return;
+        }
         pending.current =
           queued === value
             ? null
             : {
-                ...queued,
+                ...(queuedReconciled || queued),
                 earned: saved.earned,
                 tables: saved.tables,
                 solo: saved.solo,
@@ -245,6 +262,7 @@ export function usePlanner() {
                 semesterId: saved.semesterId,
                 syncConfigVersion: saved.syncConfigVersion,
                 portalTerm: saved.portalTerm,
+                academicCalendar: canonical.academicCalendar,
               };
         set(pending.current || canonical);
         channel.current?.postMessage({ revision: saved.revision });
