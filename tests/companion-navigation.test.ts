@@ -64,7 +64,7 @@ test("ChildsMath visits information before selecting the next course", async () 
           const url = tabs.get(target.tabId);
           const result =
             url === calculus
-              ? page("Student Admin Page", ["Math 1A03/1ZA3 F26"], "course", [
+              ? page("Student Admin Page", [], "course", [
                   {
                     title: "Course Information",
                     href: info,
@@ -223,6 +223,128 @@ test("Avenue scans confirmed roster course IDs even when the dropdown exposes no
     const actual = pages.flatMap((x) => parsePage(x, cfg, "Avenue"));
     assert.equal(new Set(actual.map((x) => x.course)).size, 2);
     assert.equal(actual.filter((x) => x.type === "Material").length, 2);
+  } finally {
+    Reflect.deleteProperty(globalThis, "chrome");
+  }
+});
+
+test("Winter roster imports classic and modern materials even when all dated lists and course menus are empty", async () => {
+  const { avenueDateTargets, followPortal } = await import(
+    "../extension/worker.js"
+  );
+  const base = "https://avenue.cllmcmaster.ca";
+  const cfg = {
+    courses: [],
+    start: "2027-01-04",
+    finish: "2027-04-22",
+    discover: true,
+  };
+  const roster = {
+    status: "visible",
+    pageKind: "roster",
+    title: "McMaster University",
+    headings: [],
+    navigation: [
+      {
+        title: "COMPSCI 1DM3: Introduction to Programming, 2027 Winter",
+        href: base + "/d2l/home/123",
+        courseHome: true,
+      },
+      {
+        title: "MATH 1ZB3: Computational Thinking, 2027 Winter",
+        href: base + "/d2l/home/456",
+        courseHome: true,
+      },
+      {
+        title: "COMPSCI 1DM3: Introduction to Programming, 2026 Fall",
+        href: base + "/d2l/home/789",
+        courseHome: true,
+      },
+    ],
+  };
+  const direct = avenueDateTargets([roster], cfg);
+  assert.equal(direct.length, 4);
+  assert.ok(direct.every((x) => !x.href.includes("789") && x.dateList));
+  const urls: string[] = [];
+  const tabs = new Map<number, string>();
+  let id = 0;
+  Object.defineProperty(globalThis, "chrome", {
+    configurable: true,
+    value: {
+      tabs: {
+        async create({ url }: { url: string }) {
+          tabs.set(
+            ++id,
+            url.replace(
+              "/d2l/le/content/456/Home",
+              "/d2l/le/lessons/456/units/888",
+            ),
+          );
+          urls.push(url);
+          return { id };
+        },
+        async get(id: number) {
+          return { id, status: "complete", url: tabs.get(id) };
+        },
+        async remove(id: number) {
+          tabs.delete(id);
+        },
+      },
+      scripting: {
+        async executeScript({ target }: { target: { tabId: number } }) {
+          const url = tabs.get(target.tabId)!;
+          const u = new URL(url);
+          const c = url.includes("123") ? "COMPSCI 1DM3" : "MATH 1ZB3";
+          const dates = u.pathname.includes("/lms/");
+          const content = /\/le\/(content|lessons)/.test(u.pathname);
+          const topicUrl =
+            base +
+            (c === "COMPSCI 1DM3"
+              ? "/d2l/le/content/123/viewContent/555/View"
+              : "/d2l/le/lessons/456/topics/555");
+          return [
+            {
+              result: {
+                status: "visible",
+                pageKind: dates ? "dates" : content ? "content" : "course",
+                title: content
+                  ? "Content"
+                  : (dates ? "Assignments - " : "Homepage - ") + c,
+                headings: [],
+                navigation: [],
+                tables: [],
+                cards: [],
+                materials: content
+                  ? [
+                      {
+                        title:
+                          c === "COMPSCI 1DM3"
+                            ? "C01-C03-outline"
+                            : "Lecture recordings",
+                        href: topicUrl,
+                      },
+                    ]
+                  : [],
+                datedLines: [],
+              },
+            },
+          ];
+        },
+      },
+    },
+  });
+  try {
+    const pages = [roster];
+    await followPortal(pages, cfg, "Avenue", new Set(), Date.now() + 10000);
+    assert.equal(urls.filter((x) => x.includes("/lms/")).length, 4);
+    assert.ok(urls.slice(0, 3).every((x) => x.includes("/lms/")));
+    assert.ok(urls.every((x) => !x.includes("789")));
+    const { parsePage } = await import("../extension/parser.js");
+    const actual = pages.flatMap((x) => parsePage(x, cfg, "Avenue"));
+    assert.equal(new Set(actual.map((x) => x.course)).size, 2);
+    assert.equal(actual.filter((x) => x.type === "Material").length, 1);
+    assert.equal(actual.filter((x) => x.type === "Syllabus").length, 1);
+    assert.equal(actual.length, 2);
   } finally {
     Reflect.deleteProperty(globalThis, "chrome");
   }

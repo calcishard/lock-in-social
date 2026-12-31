@@ -296,7 +296,7 @@ test("Modern Lessons reads same-origin visible iframe topic links and rejects cr
       querySelectorAll: (s: string) => (s === "a[href]" ? links : []),
     },
   });
-  const cleanup = fixture(base + "/d2l/le/lessons/123", "Content", {
+  const cleanup = fixture(base + "/d2l/le/lessons/123/units/789", "Content", {
     iframe: [
       frame(base, [
         link("/d2l/le/lessons/123/topics/456", "Lecture recordings"),

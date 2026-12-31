@@ -167,12 +167,11 @@ export function course(text, cfg) {
 // Brightspace homepage, unrelated news headings can mention multiple terms.
 export function navigationTargets(page, cfg, source) {
   if (page.status !== "visible") return [];
-  const context =
-    source === "Avenue" && page.verifiedCourse
-      ? page.verifiedCourse
-      : source === "Avenue" && course(page.title, cfg)
-        ? page.title
-        : [page.title, ...(page.headings || [])].join(" ");
+  const context = page.verifiedCourse
+    ? page.verifiedCourse
+    : source === "Avenue" && course(page.title, cfg)
+      ? page.title
+      : [page.title, ...(page.headings || [])].join(" ");
   const selected = termConfirmed(page.selectedTerm || "", cfg);
   return (page.navigation || []).filter((item) => {
     const label = item.courseHome ? item.title : context;
@@ -186,7 +185,7 @@ export function navigationTargets(page, cfg, source) {
           selected !== false &&
           (cfg.courses.includes(c) || selected === true))
       );
-    return source === "Avenue" || term === true;
+    return source === "Avenue" || term === true || !!page.verifiedCourse;
   });
 }
 function kind(title, source, quizList = false) {
@@ -455,14 +454,19 @@ export function parsePage(page, cfg, source) {
     source === "Avenue" && page.pageKind === "dates"
       ? course(page.title, cfg)
       : "";
-  const labelled = source === "Avenue" ? course(page.title, cfg) : "";
+  const labelled =
+    source === "Avenue" ? course(page.title, cfg) : course(contextText, cfg);
   const titleTerm =
-    labelled || page.verifiedCourse ? termConfirmed(page.title, cfg) : null;
+    labelled || page.verifiedCourse
+      ? termConfirmed(source === "Avenue" ? page.title : contextText, cfg)
+      : null;
   if (
     page.verifiedCourse &&
     (titleTerm === false ||
       (labelled && labelled !== page.verifiedCourse) ||
-      (page.pageKind === "dates" && listCourse !== page.verifiedCourse))
+      (source === "Avenue" &&
+        page.pageKind === "dates" &&
+        listCourse !== page.verifiedCourse))
   )
     return [];
   const confirmed = page.verifiedCourse

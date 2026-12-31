@@ -1,4 +1,4 @@
-import { courseNumberPattern } from "./course-code.js";
+import { courseCandidates, courseNumberPattern } from "./course-code.js";
 import {
   sources,
   parsePage,
@@ -232,7 +232,7 @@ function revisitUrl(url, source, page) {
     const title = [page.title, ...page.headings].join(" ");
     if (
       source === "Avenue" &&
-      !/^\/d2l\/(?:home(?:\/\d+)?\/?|le\/content\/\d+\/Home|le\/lessons\/\d+|lms\/dropbox\/(?:user\/folders_list|dropbox)\.d2l|lms\/quizzing\/(?:user\/quizzes_list|quizzing)\.d2l)$/i.test(
+      !/^\/d2l\/(?:home(?:\/\d+)?\/?|le\/content\/\d+\/Home|le\/lessons\/\d+(?:\/units\/\d+)?\/?|lms\/dropbox\/(?:user\/folders_list|dropbox)\.d2l|lms\/quizzing\/(?:user\/quizzes_list|quizzing)\.d2l)$/i.test(
         u.pathname,
       )
     )
@@ -394,10 +394,24 @@ async function followChildsMath(pages, cfg, deadline) {
         tab = await tabComplete(created.id, 2500);
         page = await readTab(tab, "ChildsMath");
       }
-      if (!matches(page)) {
-        pages.push({ status: "unavailable", failure: "course_mismatch" });
+      const context = [page.title, ...(page.headings || [])].join(" ");
+      const labelled = course(context, cfg);
+      const candidates = courseCandidates(context);
+      const exactAdmin =
+        page.status === "visible" &&
+        page.pageKind === "course" &&
+        tab?.url === target.href &&
+        (labelled === expected || (!labelled && !candidates.length)) &&
+        termConfirmed(context, cfg) !== false;
+      if (!matches(page) && !exactAdmin) {
+        pages.push({
+          status: "unavailable",
+          attemptedCourse: true,
+          failure: "course_mismatch",
+        });
         continue;
       }
+      page = { ...page, verifiedCourse: expected };
       pages.push(page);
       const followed = new Set();
       for (let n = 0; n < 2 && Date.now() < deadline; n++) {
@@ -437,7 +451,11 @@ async function followChildsMath(pages, cfg, deadline) {
           });
           break;
         }
-        pages.push({ ...page, attemptedDateList: true });
+        pages.push({
+          ...page,
+          verifiedCourse: expected,
+          attemptedDateList: true,
+        });
         if (page.datedLines?.length) break;
       }
     } finally {
@@ -452,15 +470,32 @@ export async function followPortal(pages, cfg, source, seen, deadline) {
   if (source === "ChildsMath") return followChildsMath(pages, cfg, deadline);
   const queue = avenueDateTargets(pages, cfg);
   const roster = avenueRosterCourses(pages, cfg);
+  // A course shell can expose no menu links in a background tab. The classic
+  // Content entry is a normal student-facing destination; Brightspace routes
+  // modern shells from this entry to their Lessons view.
+  for (const [org, expectedCourse] of roster) {
+    if (!expectedCourse) continue;
+    const u = new URL(org);
+    queue.push({
+      href: u.origin + "/d2l/le/content/" + u.pathname.slice(1) + "/Home",
+      depth: 1,
+      expectedCourse,
+      materialList: true,
+    });
+  }
   const matchingTitle = (page, expected) => {
     if (page.status !== "visible" || termConfirmed(page.title, cfg) === false)
       return false;
     const labelled = course(page.title, cfg);
-    // Assessment lists must name the course. A content landing page may use
-    // a generic title, but its URL must already match the roster's shell.
+    // Assessment lists must identify their course. Generic content titles
+    // are safe only when the verified roster ID matches the landing page.
     if (page.pageKind === "dates" || page.pageKind === "course")
       return labelled === expected;
-    return page.pageKind === "content" && (!labelled || labelled === expected);
+    return (
+      page.pageKind === "content" &&
+      (labelled === expected ||
+        (!labelled && !courseCandidates(page.title).length))
+    );
   };
   for (const p of pages) {
     const expected = roster.get(avenueOrg(p.revisit));
@@ -483,9 +518,23 @@ export async function followPortal(pages, cfg, source, seen, deadline) {
   }
   for (const page of pages) enqueue(page, 0);
   let visits = 0;
+  const coveredContent = new Set(
+    pages
+      .filter(
+        (p) =>
+          p.pageKind === "content" && p.verifiedCourse && p.materials?.length,
+      )
+      .map((p) => avenueOrg(p.revisit)),
+  );
   const cap = 48;
   const concurrency = 3;
   async function visit(next) {
+    const expectedOrg = avenueOrg(next.href);
+    if (
+      /\/d2l\/le\/(?:content|lessons)\//i.test(next.href) &&
+      coveredContent.has(expectedOrg)
+    )
+      return;
     const created = await chrome.tabs.create({ url: next.href, active: false });
     try {
       const tab = await tabComplete(created.id);
@@ -496,6 +545,7 @@ export async function followPortal(pages, cfg, source, seen, deadline) {
         pages.push({
           status: "unavailable",
           attemptedDateList: !!next.dateList,
+          attemptedMaterialList: !!next.materialList,
           failure: "redirect",
         });
         return;
@@ -503,19 +553,37 @@ export async function followPortal(pages, cfg, source, seen, deadline) {
       let page = await readTab(tab, source, true);
       const correct = (p) =>
         p.status === "visible" &&
-        (!next.expectedCourse || matchingTitle(p, next.expectedCourse));
+        (!next.expectedCourse || matchingTitle(p, next.expectedCourse)) &&
+        (!next.materialList || p.pageKind === "content");
       const ready = (p) =>
         correct(p) &&
         (p.pageKind === "course"
           ? p.navigation?.some((x) => !x.courseHome)
           : p.pageKind === "dates"
             ? p.datedLines?.length || p.tables?.length || p.cards?.length
-            : p.navigation?.length || p.tables?.length || p.materials?.length);
+            : p.pageKind === "content"
+              ? p.materials?.length || p.tables?.length
+              : p.navigation?.length || p.tables?.length);
       if (!ready(page) && page.status !== "sign_in" && Date.now() < deadline) {
         await delay(800);
         page = await readTab(await tabComplete(created.id, 2500), source, true);
       }
       const actual = await chrome.tabs.get(created.id).catch(() => null);
+      if (
+        next.materialList &&
+        (!correct(page) || !page.materials?.length) &&
+        /\/le\/content\//i.test(next.href) &&
+        !/\/le\/lessons\//i.test(actual?.url || "")
+      ) {
+        const org = avenueOrg(next.href);
+        if (org) {
+          const u = new URL(org);
+          queue.push({
+            ...next,
+            href: u.origin + "/d2l/le/lessons/" + u.pathname.slice(1),
+          });
+        }
+      }
       if (
         next.expectedCourse &&
         (!correct(page) || avenueOrg(actual?.url) !== avenueOrg(next.href))
@@ -523,6 +591,7 @@ export async function followPortal(pages, cfg, source, seen, deadline) {
         pages.push({
           status: "unavailable",
           attemptedDateList: !!next.dateList,
+          attemptedMaterialList: !!next.materialList,
           failure: "course_mismatch",
         });
         return;
@@ -530,8 +599,16 @@ export async function followPortal(pages, cfg, source, seen, deadline) {
       const confirmedPage = {
         ...page,
         attemptedDateList: !!next.dateList,
+        attemptedMaterialList: !!next.materialList,
         ...(next.expectedCourse ? { verifiedCourse: next.expectedCourse } : {}),
       };
+      if (
+        confirmedPage.pageKind === "content" &&
+        confirmedPage.verifiedCourse &&
+        confirmedPage.materials?.length
+      ) {
+        coveredContent.add(expectedOrg);
+      }
       pages.push(confirmedPage);
       enqueue(confirmedPage, next.depth);
     } finally {
@@ -560,7 +637,16 @@ export async function followPortal(pages, cfg, source, seen, deadline) {
       visits++;
       batch.push(next);
     }
-    await Promise.allSettled(batch.map(visit));
+    const settled = await Promise.allSettled(batch.map(visit));
+    settled.forEach((result, i) => {
+      if (result.status === "rejected")
+        pages.push({
+          status: "unavailable",
+          attemptedDateList: !!batch[i].dateList,
+          attemptedMaterialList: !!batch[i].materialList,
+          failure: "navigation_failed",
+        });
+    });
   }
   return visits;
 }
@@ -692,7 +778,13 @@ async function sync(manual) {
             await chrome.tabs.remove(opened.id).catch(() => {});
           }
         }
-        const seen = new Set(matching.map((t) => t.url));
+        // A failed read of an open tab must not suppress a later clean visit.
+        const seen = new Set(
+          pages
+            .filter((p) => p.status === "visible")
+            .map((p) => p.revisit)
+            .filter(Boolean),
+        );
         if (!manual && saved.automatic)
           pages.push(
             ...(await revisit(
@@ -776,7 +868,11 @@ async function sync(manual) {
           navigationTargets(p, cfg, source).filter((x) => x.courseHome),
         );
         const observedTerms = [
-          ...new Set(rawRoster.map((p) => p.selectedTerm).filter(Boolean)),
+          ...new Set(
+            (source === "Mosaic" ? pages : rawRoster)
+              .map((p) => p.selectedTerm)
+              .filter(Boolean),
+          ),
         ];
         const availableTerms = [
           ...new Set(rawRoster.flatMap((p) => p.availableTerms || [])),
@@ -788,8 +884,11 @@ async function sync(manual) {
             : ` Roster cards: ${rosterCards.length} visible, ${eligibleCards.length} eligible.${source === "Avenue" ? " Selected: " + (observedTerms.join(", ") || "not detected") + ". Available: " + (availableTerms.join(", ") || "not detected") + "." : ""}`;
         const trace =
           source === "Mosaic"
-            ? scope
-            : ` Scanned ${counts("roster")} roster, ${counts("course")} course, ${counts("dates")} date lists; ${candidates} matching list links (${dateLinks} date links; ${rosterDates} roster-derived list targets), ${attempts} date visits, ${failed} unavailable, ${dated} dated rows/cards.${breakdown ? " By course (matched/dated): " + breakdown + "." : ""}`;
+            ? scope +
+              " Displayed term: " +
+              (observedTerms.join(", ") || "not detected") +
+              "."
+            : ` Scanned ${counts("roster")} roster, ${counts("course")} course, ${counts("dates")} date lists, ${counts("content")} content lists; ${candidates} matching list links (${dateLinks} date links; ${rosterDates} roster-derived list targets), ${attempts} date visits, ${failed} unavailable, ${dated} dated rows/cards, ${pages.reduce((n, p) => n + (p.materials?.length || 0), 0)} material links. ${pages.filter((p) => p.attemptedCourse && p.status !== "visible").length} course navigation failures.${breakdown ? " By course (matched/dated): " + breakdown + "." : ""}`;
         const res = await bridge(
           connection.tab,
           "sync",

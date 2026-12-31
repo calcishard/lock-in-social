@@ -191,7 +191,7 @@ export async function collectVisible(
   // The ChildsMath information page puts the selected course in a banner,
   // rather than in an h1. Keep only the course code and term, not the banner.
   const infoPanel =
-    source === "ChildsMath" && /\/announce\.php$/i.test(path)
+    source === "ChildsMath" && /\/(?:announce|student_admin)\.php$/i.test(path)
       ? document.querySelector("#column2")
       : null;
   if (infoPanel && visible(infoPanel)) {
@@ -207,7 +207,14 @@ export async function collectVisible(
     );
     if (courseLabel) headings.push(courseLabel[0]);
   }
-  const selectedTerm = source === "Avenue" ? selectedTermLabel() : undefined;
+  const selectedTerm =
+    source === "Avenue"
+      ? selectedTermLabel()
+      : source === "Mosaic"
+        ? headings
+            .map((h) => h.replace(/^Your Timetable - /i, ""))
+            .find((h) => normalizedTerm(h))
+        : undefined;
   const availableTerms =
     source === "Avenue" && pageKind === "roster"
       ? [
@@ -398,7 +405,7 @@ export async function collectVisible(
   }
   // ChildsMath's Important Dates is a plain list of coursework labels, not a
   // due-date table. Do not visit the adjacent assignment or answer links.
-  if (infoPanel && visible(infoPanel)) {
+  if (pageKind === "dates" && infoPanel && visible(infoPanel)) {
     const panelText = String(infoPanel.innerText || "");
     if (/Important Dates|Assignment Due Dates|Test Dates/i.test(panelText)) {
       const label =
@@ -442,7 +449,7 @@ export async function collectVisible(
     const links = all("a[href]");
     // Modern Lessons renders the visible topic tree in a same-origin iframe.
     // Read only its ordinary topic links, not embedded documents or assessments.
-    if (owner && /^\/d2l\/le\/lessons\/\d+\/?$/.test(path)) {
+    if (owner && /^\/d2l\/le\/lessons\/\d+(?:\/units\/\d+)?\/?$/.test(path)) {
       for (const frame of all("iframe").slice(0, 12)) {
         try {
           const doc = frame.contentDocument;
