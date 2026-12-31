@@ -135,6 +135,7 @@ test("paired browser automatically checks new portal work with all tabs closed",
   }[] = [];
   const storage: Record<string, any> = {};
   const tabs = new Map<number, string>();
+  const staleTabs = new Set<number>();
   const portals = new Map<string, Item[]>();
   for (const item of initial.items) {
     if (item.source !== "Avenue" && item.source !== "ChildsMath") continue;
@@ -409,6 +410,10 @@ test("paired browser automatically checks new portal work with all tabs closed",
           ];
         }
         // DOM globals only exist in this isolated test; the collector reads them synchronously.
+        if (staleTabs.has(target.tabId)) {
+          return [{result: {status:"visible", pageKind:url.includes("/lms/")?"dates":"roster", title:"COMPSCI 1MD3 Fall 2026", selectedTerm:"2026 Fall", revisit:url,
+            navigation:[{title:"COMPSCI 1MD3 Fall 2026",href:A+"/d2l/home/100",courseHome:true}], datedLines:[]}}];
+        }
         return [{ result: await collect(url, args[0], args[1]) }];
       },
     },
@@ -573,6 +578,15 @@ test("paired browser automatically checks new portal work with all tabs closed",
     assert.equal(storage.pendingBatches.Avenue.length, 0);
     assert.equal(read().items.length, beforeBatch + 801);
     assert.equal(read().companionSources?.Avenue?.scan?.id, scanId);
+    for (const url of [A+"/d2l/home", A+"/d2l/lms/dropbox/dropbox.d2l?ou=100"]) {
+      tabs.set(++nextTab,url); staleTabs.add(nextTab);
+    }
+    const studentTabs = [...tabs];
+    add("Avenue","COMPSCI 1MD3","After stale open tabs");
+    await tick(360);
+    assert.ok(read().items.some(i=>i.title==="After stale open tabs"));
+    assert.deepEqual([...tabs],studentTabs);
+    tabs.clear(); staleTabs.clear();
     await message("settings", { automatic: false, follow: true });
     assert.equal(scheduled, false);
     // If a stale alarm event arrives after disabling, no request may occur.
