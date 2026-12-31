@@ -387,7 +387,7 @@ export async function collectVisible(
     if (
       source !== "Mosaic" &&
       !headers.some((h) =>
-        /due|deadline|closes?|end date|available until|submission date/i.test(
+        /due|deadline|closes?|closing date|end date|available until|submission date/i.test(
           h,
         ),
       )
@@ -400,7 +400,7 @@ export async function collectVisible(
     )
       continue;
     const relevant =
-      /frequency|assignment|quiz|title|name|course|subject|class|due|deadline|closes?|end date|start|time|component|section|day|room|location|facility|release|open|available|posted|item|event|assessment|activity|folder|type|deliverable|submission|task|project|report|discussion|presentation|reading/i;
+      /frequency|assignment|quiz|title|name|course|subject|class|due|deadline|closes?|closing date|end date|start|time|component|section|day|room|location|facility|release|open|available|posted|item|event|assessment|activity|folder|type|deliverable|submission|task|project|report|discussion|presentation|reading/i;
     const data = cap(
       rows.filter((r) => r !== header),
       10000,
@@ -623,22 +623,36 @@ export async function collectVisible(
         ) || null
       );
     }
+    // Leave time for extraction before the worker's 20-second tab deadline.
+    const contentDeadline = Date.now() + 17000;
+    const busyIndicator =
+      '[aria-busy="true"],[role="progressbar"],d2l-loading-spinner,[class*="spinner" i]';
+    const loadingLabel = (e) =>
+      [text(e, 80), e.getAttribute?.("aria-label"), e.getAttribute?.("title")]
+        .filter(Boolean)
+        .join(" ");
     const busy = (target) =>
-      target.getAttribute?.("aria-busy") === "true" ||
+      target.matches(busyIndicator) ||
       [
         ...target.querySelectorAll(
-          '[aria-busy="true"],[role="progressbar"],d2l-loading-spinner,[role="status"]',
+          busyIndicator + ',[role="status"],[aria-label],[title]',
         ),
       ].some(
         (e) =>
           visible(e) &&
-          (e.getAttribute?.("role") !== "status" ||
-            /loading|please wait/i.test(text(e, 80))),
+          (e.matches(busyIndicator) ||
+            (e.getAttribute("role") === "status"
+              ? /loading|please wait/i.test(loadingLabel(e))
+              : [e.getAttribute("aria-label"), e.getAttribute("title")].some(
+                  (label) =>
+                    /^\s*(?:loading\b|please wait\b)/i.test(label || ""),
+                ))),
       );
     async function settle(previous = null) {
       let last = "",
         stable = 0;
-      for (let n = 0; n < 25; n++) {
+      const deadline = Math.min(contentDeadline, Date.now() + 6000);
+      while (Date.now() < deadline) {
         roots = shadowRoots();
         const target = targetPanel();
         const signature = target ? topics(target) : "";
@@ -677,10 +691,7 @@ export async function collectVisible(
     // Retain its identity through rerenders; an unresolved control is not EOF.
     let paginationControl = null,
       paginationId = "";
-    const controlLabel = (e) =>
-      [text(e, 80), e.getAttribute?.("aria-label"), e.getAttribute?.("title")]
-        .filter(Boolean)
-        .join(" ");
+    const controlLabel = loadingLabel;
     const loadMore = (e) => /(?:^|\s)load more(?:$|\s)/i.test(controlLabel(e));
     const loading = (e) => /\bloading\b|please wait/i.test(controlLabel(e));
     const disabled = (e) =>
@@ -689,9 +700,10 @@ export async function collectVisible(
       e.getAttribute?.("aria-disabled") === "true" ||
       e.getAttribute?.("aria-busy") === "true";
     async function pagination() {
-      let terminal = 0,
+      let quietSince = 0,
         previous = "";
-      for (let poll = 0; poll < 30; poll++) {
+      const deadline = Math.min(contentDeadline, Date.now() + 9000);
+      while (Date.now() < deadline) {
         roots = shadowRoots();
         const target = targetPanel();
         const signature = target ? topics(target) : "";
@@ -711,15 +723,18 @@ export async function collectVisible(
           if (more) {
             paginationControl = more;
             paginationId = more.id || "";
-            terminal = 0;
+            quietSince = 0;
             if (!disabled(more) && !loading(more))
               return { target, more, terminal: false };
-          } else if (unresolved) terminal = 0;
+          } else if (unresolved) quietSince = 0;
           else if (signature === previous) {
-            // Require a quiet window, including after a control disappears.
-            if (++terminal >= 16) return { target, more: null, terminal: true };
-          } else terminal = 0;
-        } else terminal = 0;
+            // A renderer may replace the control and insert topics in chunks.
+            // Reset the quiet window on every topic change or loading signal.
+            if (!quietSince) quietSince = Date.now();
+            if (Date.now() - quietSince >= 4000)
+              return { target, more: null, terminal: true };
+          } else quietSince = 0;
+        } else quietSince = 0;
         previous = signature;
         await pause(80);
       }

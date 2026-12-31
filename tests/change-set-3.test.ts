@@ -496,3 +496,115 @@ test("13 a Load More label changing to Loading cannot signal completion", async 
     close();
   }
 });
+
+test("08 collector preserves literal closing date and separate closing time through parsing", async () => {
+  const { doc, close } = dom(
+    "avenue.html",
+    "https://avenue.cllmcmaster.ca/d2l/lms/dropbox/user/folders_list.d2l?ou=123",
+  );
+  try {
+    doc.title = "Assignments - COMPSCI 1DM3 Winter 2027";
+    doc.body.innerHTML = `<table>
+      <tr><th>Assignment</th><th>Due date</th><th>Closing date</th><th>Closing time</th></tr>
+      <tr><td>Assignment 1</td><td>January 15, 2027</td><td>January 17, 2027</td><td>10:00 AM</td></tr>
+    </table><table>
+      <tr><th>Assignment</th><th>Closing date</th></tr>
+      <tr><td>Assignment 2</td><td>January 18, 2027</td></tr>
+    </table>`;
+    const page = await collectVisible("Avenue");
+    assert.equal(page.tables?.length, 2);
+    const rows = parsePage(page, cfg, "Avenue");
+    assert.equal(rows.length, 1); // Closing-only is not a due date.
+    assert.equal(rows[0].date, "2027-01-15");
+    assert.equal(rows[0].closingDate, "2027-01-17");
+    assert.equal(rows[0].closingTime, "10:00");
+  } finally {
+    close();
+  }
+});
+
+function selectFixtureContents(doc: Document) {
+  const panel = doc.getElementById("panel")!;
+  doc.getElementById("lectures")!.setAttribute("aria-selected", "false");
+  doc.getElementById("toc")!.setAttribute("aria-selected", "true");
+  panel.setAttribute("aria-labelledby", "toc");
+  panel.innerHTML = doc.getElementById("toc-fixture")!.innerHTML;
+  return panel;
+}
+
+function appendTopics(panel: HTMLElement, first: number, last: number) {
+  for (let i = first; i <= last; i++)
+    panel.insertAdjacentHTML(
+      "beforeend",
+      `<a href="/d2l/le/content/123/viewContent/${i}/View">Topic ${i}</a>`,
+    );
+}
+
+test("13 accessible loading status without visible text cannot signal completion", async () => {
+  const { doc, close } = dom(
+    "avenue.html",
+    "https://avenue.cllmcmaster.ca/d2l/le/content/123/Home",
+  );
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  try {
+    const panel = selectFixtureContents(doc);
+    doc.getElementById("more")!.outerHTML =
+      '<span id="spinner" role="status" aria-label="Loading…"></span>';
+    timer = setTimeout(() => {
+      doc.getElementById("spinner")!.remove();
+      appendTopics(panel, 96, 107);
+    }, 2500);
+    const page = await collectVisible("Avenue", true, data.start);
+    assert.equal(page.materials?.length, 107);
+    assert.deepEqual(page.coverageReasons, []);
+  } finally {
+    clearTimeout(timer);
+    close();
+  }
+});
+
+test("13 delayed content replacement cannot signal completion after an intermediate chunk", async () => {
+  const { doc, close } = dom(
+    "avenue.html",
+    "https://avenue.cllmcmaster.ca/d2l/le/content/123/Home",
+  );
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  try {
+    const panel = selectFixtureContents(doc);
+    const more = doc.getElementById("more")!;
+    more.onclick = () => {
+      more.remove();
+      appendTopics(panel, 96, 100);
+      // A renderer can briefly have no pagination control or busy marker.
+      timer = setTimeout(() => appendTopics(panel, 101, 107), 3500);
+    };
+    const page = await collectVisible("Avenue", true, data.start);
+    assert.equal(page.materials?.length, 107);
+    assert.deepEqual(page.coverageReasons, []);
+  } finally {
+    clearTimeout(timer);
+    close();
+  }
+});
+
+test("13 a persistent spinner without a control reports incomplete coverage", async () => {
+  const { doc, close } = dom(
+    "avenue.html",
+    "https://avenue.cllmcmaster.ca/d2l/le/content/123/Home",
+  );
+  try {
+    const panel = selectFixtureContents(doc);
+    doc.getElementById("more")!.remove();
+    panel.insertAdjacentHTML(
+      "beforeend",
+      '<span class="d2l-spinner" title="Loading…"></span>',
+    );
+    const page = await collectVisible("Avenue", true, data.start);
+    assert.equal(page.materials?.length, 95);
+    assert.ok(
+      page.coverageReasons?.some((r) => /content index|pagination/i.test(r)),
+    );
+  } finally {
+    close();
+  }
+});

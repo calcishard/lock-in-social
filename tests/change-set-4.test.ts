@@ -886,3 +886,57 @@ test("05 source generations persist under concurrent reservation CAS and are ind
   assert.equal(acceptBatch(saved.data, bDevice, batch).changed, false);
   assert.equal(saved.data.companionSources?.Avenue?.completedGeneration, 2);
 });
+
+test("11 legacy archived-first duplicate keeps the active course and historical indices", async () => {
+  const { excludedCourse } = await import("@/app/sync/exclusions");
+  const snap = await account("archived-first-duplicate");
+  const d = {
+    ...snap.data,
+    courses: ["MATH 1ZB3", "MATH1ZB3"],
+    courseIds: ["archived-id", "active-id"],
+    archivedCourses: [0],
+    excluded: [0],
+    blockedCourses: ["MATH 1ZB3", "OTHER 100"],
+    logs: {
+      "2027-01-04-0": { mins: 45, reviewed: true, notes: "archived" },
+      "2027-01-04-1": { mins: 60, reviewed: true, notes: "active" },
+    },
+  };
+  await query(
+    "UPDATE semester SET payload=? WHERE owner=?",
+    JSON.stringify(d),
+    snap.owner,
+  ).run();
+  await query(
+    "INSERT INTO table_sessions(handle,session,room,course,day,started,elapsed,seen,semester_id,course_id) VALUES(?,?,?,?,?,?,?,?,?,?)",
+    snap.owner,
+    "ambiguous",
+    "f:" + snap.owner,
+    1,
+    "2027-01-05",
+    0,
+    120000,
+    Date.now(),
+    d.semesterId!,
+    "active-id",
+  ).run();
+  const migrated = await load(snap.owner);
+  assert.deepEqual(migrated.data.archivedCourses, [0]);
+  assert.deepEqual(migrated.data.excluded, [0]);
+  assert.match(migrated.data.courses[0], /\[legacy 2\]$/);
+  assert.equal(migrated.data.courses[1], "MATH1ZB3");
+  assert.equal(migrated.data.courseIds?.[1], "active-id");
+  assert.equal(excludedCourse(migrated.data, "MATH1ZB3"), false);
+  assert.equal(excludedCourse(migrated.data, "OTHER 100"), true);
+  assert.deepEqual(migrated.data.logs, d.logs);
+  assert.equal(
+    (
+      await query(
+        "SELECT course_id FROM table_sessions WHERE handle=?",
+        snap.owner,
+      ).first<{ course_id: string | null }>()
+    )?.course_id,
+    null,
+  );
+  assert.equal((await load(snap.owner)).revision, migrated.revision);
+});

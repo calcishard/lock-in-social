@@ -191,13 +191,155 @@ test("01/17 bridge carries the same origin and contract on paired config and sca
   }
 });
 
-test("17 documents separate authorization shape and six archived scan receipts", async () => {
-  const doc = await readFile("docs/companion-contract.md", "utf8");
-  assert.match(
-    doc,
-    /authorization-only[^\n]*omit[^\n]*portalTerm[^\n]*portalStart/i,
+test("17 paired authorization omits portal fields while full GET status contains them", async () => {
+  const { registerHooks } = await import("node:module");
+  const { migrate } = await import("drizzle-orm/libsql/migrator");
+  const { getClient, getDb } = await import("@/db");
+  const { query } = await import("@/db/sql");
+  const { semester } = await import("./semester");
+  const dir = await mkdtemp(join(tmpdir(), "lock-in-contract-"));
+  const origin = "https://lock-in-cs5.test";
+  const owner = "contract-fixture";
+  const device = crypto.randomUUID();
+  const env = {
+    TURSO_DATABASE_URL: "file:" + join(dir, "test.db"),
+    LOCK_IN_ORIGIN: origin,
+    NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY: "fixture",
+    CLERK_SECRET_KEY: "fixture",
+  };
+  const previous = Object.entries(env).map(
+    ([key]) => [key, process.env[key]] as const,
   );
-  assert.match(doc, /six recent archived final acknowledgements/i);
-  assert.match(doc, /scan superseded/);
-  assert.match(doc, /"scanGeneration"/);
+  Object.assign(process.env, env);
+  // Stub only Clerk's session provider; exercise the real route and SQLite store.
+  const hook = registerHooks({
+    resolve(specifier, context, nextResolve) {
+      if (specifier === "@clerk/nextjs/server") {
+        return {
+          url:
+            "data:text/javascript," +
+            encodeURIComponent(`
+            export async function auth() { return { userId: "${owner}" }; }
+            export async function currentUser() { return { id: "${owner}", primaryEmailAddress: { emailAddress: "fixture@mcmaster.ca", verification: { status: "verified" } } }; }
+          `),
+          shortCircuit: true,
+        };
+      }
+      return nextResolve(specifier, context);
+    },
+  });
+  try {
+    const { load, write } = await import("@/app/server/store");
+    const { pairDevice } = await import("@/app/server/companion-devices");
+    const { GET } = await import("@/app/api/companion/route");
+    await migrate(getDb(), { migrationsFolder: "./drizzle" });
+    await query(
+      "INSERT INTO members(id,handle,joined) VALUES(?,?,?)",
+      owner,
+      owner,
+      Date.now(),
+    ).run();
+    assert.ok(await write(await load(owner), semester()));
+    assert.ok(await pairDevice(owner, device));
+    const url = new URL("/api/companion", origin);
+    url.search = new URLSearchParams({
+      device,
+      contract: "2.1",
+      origin,
+    }).toString();
+    const statusResponse = await GET(new Request(url));
+    assert.equal(statusResponse.status, 200);
+    const status = await statusResponse.json();
+    assert.equal(status.portalTerm, "2027 Winter");
+    assert.equal(status.portalStart, "2027-01-01");
+    assert.deepEqual(status.courses, semester().courses);
+    url.searchParams.set("authorize", "1");
+    const authorizationResponse = await GET(new Request(url));
+    assert.equal(authorizationResponse.status, 200);
+    const authorization = await authorizationResponse.json();
+    assert.equal(Object.hasOwn(authorization, "portalTerm"), false);
+    assert.equal(Object.hasOwn(authorization, "portalStart"), false);
+    assert.equal(Object.hasOwn(authorization, "courses"), false);
+    for (const key of [
+      "handle",
+      "contract",
+      "protocol",
+      "origin",
+      "semesterId",
+      "syncConfigVersion",
+      "scanToken",
+    ])
+      assert.equal(authorization[key], status[key], key);
+    assert.equal(typeof authorization.scanExpires, "number");
+    url.searchParams.set("source", "Avenue");
+    url.searchParams.set("scanId", crypto.randomUUID());
+    const reserved = await GET(new Request(url));
+    assert.equal(reserved.status, 200);
+    const reservation = await reserved.json();
+    assert.equal(reservation.scanGeneration, 1);
+    assert.equal(Object.hasOwn(reservation, "portalTerm"), false);
+    assert.equal(Object.hasOwn(reservation, "portalStart"), false);
+    const renewal = await GET(new Request(url));
+    assert.equal(renewal.status, 200);
+    assert.equal(
+      (await renewal.json()).scanGeneration,
+      reservation.scanGeneration,
+    );
+  } finally {
+    hook.deregister();
+    getClient().close();
+    for (const [key, value] of previous) {
+      if (value === undefined) delete process.env[key];
+      else process.env[key] = value;
+    }
+    await rm(dir, { recursive: true, force: true });
+  }
+});
+
+test("17 six archived final receipts replay exactly; the seventh oldest is superseded", async () => {
+  const { initializeContract } = await import("@/app/sync/companion-contract");
+  const { acceptBatch, reserveScan } = await import(
+    "@/app/sync/companion-batches"
+  );
+  const { semester } = await import("./semester");
+  let data = initializeContract(semester());
+  const device = crypto.randomUUID();
+  const accepted: {
+    batch: Parameters<typeof acceptBatch>[2];
+    receipt: ReturnType<typeof acceptBatch>["receipt"];
+  }[] = [];
+  for (let i = 0; i < 8; i++) {
+    const scanId = crypto.randomUUID();
+    const reservation = reserveScan(data, device, "Avenue", scanId);
+    const batch = {
+      semesterId: data.semesterId,
+      syncConfigVersion: data.syncConfigVersion,
+      scanId,
+      scanGeneration: reservation.scanGeneration,
+      sequence: 0,
+      final: true,
+      source: "Avenue" as const,
+      outcome: "partial" as const,
+      items: [],
+      courses: [],
+      coverage: { complete: true, reasons: [], rows: 0, courses: 0 },
+    };
+    const result = acceptBatch(reservation.data, device, batch);
+    assert.equal(result.changed, true);
+    assert.equal(result.receipt.final, true);
+    accepted.push({ batch, receipt: result.receipt });
+    data = initializeContract(result.data);
+  }
+  data = JSON.parse(JSON.stringify(data));
+  // The current receipt is separate from the six retained archived receipts.
+  for (const { batch, receipt } of accepted.slice(1)) {
+    const replay = acceptBatch(data, device, batch);
+    assert.equal(replay.changed, false);
+    assert.equal(replay.data, data);
+    assert.deepEqual(replay.receipt, JSON.parse(JSON.stringify(receipt)));
+  }
+  assert.throws(
+    () => acceptBatch(data, device, accepted[0].batch),
+    /scan superseded/,
+  );
 });

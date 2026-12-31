@@ -78,28 +78,41 @@ export const stableCourseId = (data: Data, code: string) =>
   termScope(data) + ":" + courseKey(code);
 
 // Preserve historical indices (items, logs, links, attempts) rather than
-// guessing how to combine two histories. Archive subsequent duplicate codes.
+// guessing how to combine two histories. Prefer an active canonical course;
+// archive other duplicate codes in place.
 export function repairCourseIdentities(data: Data) {
-  const seen = new Set<string>();
+  const archived = new Set(data.archivedCourses || []);
+  const excluded = new Set(data.excluded || []);
+  const survivors = new Map<string, number>();
   const occupied = new Set(data.courses.map(courseKey));
   const ids = data.courses.map(
     (c, i) => data.courseIds?.[i] || stableCourseId(data, c),
   );
   const duplicateIds = new Set(ids.filter((id, i) => ids.indexOf(id) !== i));
   const groups = new Map<string, number>();
-  for (const c of data.courses)
-    groups.set(courseKey(c), (groups.get(courseKey(c)) || 0) + 1);
+  data.courses.forEach((code, i) => {
+    const key = courseKey(code);
+    groups.set(key, (groups.get(key) || 0) + 1);
+    const survivor = survivors.get(key);
+    if (survivor === undefined || (archived.has(survivor) && !archived.has(i)))
+      survivors.set(key, i);
+  });
   const ambiguous = ids.filter(
     (id, i) =>
       duplicateIds.has(id) || (groups.get(courseKey(data.courses[i])) || 0) > 1,
   );
   if (!ambiguous.length) return { data, ambiguous: [] as string[] };
   const usedIds = new Set<string>();
-  const archived = new Set(data.archivedCourses || []);
+  const obsoleteArchiveBlocks = new Set<string>();
   const courses = data.courses.map((code, i) => {
     const key = courseKey(code);
     let label = code;
-    if (seen.has(key)) {
+    const survivor = survivors.get(key)!;
+    if (survivor !== i) {
+      // Move the archived label's sync block to its historical replacement,
+      // unless the canonical survivor is itself archived or excluded.
+      if (archived.has(i) && !archived.has(survivor) && !excluded.has(survivor))
+        obsoleteArchiveBlocks.add(code);
       let n = 2;
       do {
         const suffix = " [legacy " + n++ + "]";
@@ -108,7 +121,6 @@ export function repairCourseIdentities(data: Data) {
       occupied.add(courseKey(label));
       archived.add(i);
     }
-    seen.add(key);
     if (label !== code || usedIds.has(ids[i])) ids[i] = crypto.randomUUID();
     usedIds.add(ids[i]);
     return label;
@@ -123,7 +135,9 @@ export function repairCourseIdentities(data: Data) {
       excluded: [...new Set([...(data.excluded || []), ...archived])],
       blockedCourses: [
         ...new Set([
-          ...(data.blockedCourses || []),
+          ...(data.blockedCourses || []).filter(
+            (code) => !obsoleteArchiveBlocks.has(code),
+          ),
           ...[...archived].map((i) => courses[i]),
         ]),
       ],
