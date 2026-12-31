@@ -1,3 +1,4 @@
+import { validPortalQuery } from "@/extension/portal-link";
 import { isCourseCode } from "@/extension/course-code";
 import { excludedCourse, itemKey } from "@/app/sync/exclusions";
 import { defaultTimes } from "@/app/planner/study-plan";
@@ -68,15 +69,7 @@ export function stableLink(value: unknown, source: Source) {
     )
   )
     throw Error("Invalid link");
-  if (
-    url.hash ||
-    [...url.searchParams].some(
-      ([key, v]) =>
-        !/^(ou|id|file|module|page|assign)$/i.test(key) ||
-        !/^\d{1,12}$/.test(v),
-    )
-  )
-    throw Error("Unstable link");
+  if (url.hash || !validPortalQuery(url, source)) throw Error("Unstable link");
   return url.href;
 }
 export function validated(raw: CourseRecord, source: Source, data: Data): Item {

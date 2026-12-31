@@ -238,8 +238,16 @@ export async function collectVisible(
   // Only listing pages; do not read assessment question pages even if their URL is generic.
   if (
     source === "Avenue" &&
-    !/\/d2l\/(?:home|le\/(?:content|lessons|calendar|news)|lms\/(?:dropbox\/(?:user\/folders_list|dropbox)|quizzing\/(?:user\/quizzes_list|quizzing)))/.test(
+    !/^\/d2l\/(?:home(?:\/\d+)?\/?|le\/content\/\d+\/home\/?|le\/lessons\/\d+(?:\/units\/\d+)?\/?|lms\/(?:dropbox\/(?:user\/folders_list|dropbox)|quizzing\/(?:user\/quizzes_list|quizzing))\.d2l)$/.test(
       path,
+    )
+  )
+    return { status: "unavailable" };
+  if (
+    source === "Avenue" &&
+    /\/lms\//.test(path) &&
+    [...new URL(location.href).searchParams].some(
+      ([k, v]) => !/^(ou|isprv)$/i.test(k) || !/^\d{1,12}$/.test(v),
     )
   )
     return { status: "unavailable" };
@@ -314,11 +322,19 @@ export async function collectVisible(
         /login|logout|auth|session|token|attempt|submit|question/i.test(
           u.pathname,
         ) ||
-        [...u.searchParams].some(
-          ([k, v]) =>
-            !/^(ou|id|file|module|page|assign)$/i.test(k) ||
-            !/^\d{1,12}$/.test(v),
-        )
+        (source === "ChildsMath"
+          ? !/^\/childsa\/forms\/[a-z0-9]+stuff\/announce\.php$/i.test(
+              u.pathname,
+            ) ||
+            [...u.searchParams].length > 1 ||
+            [...u.searchParams].some(
+              ([k, v]) => k !== "comp" || !/^(?:\d{1,3}|dates)$/.test(v),
+            )
+          : [...u.searchParams].some(
+              ([k, v]) =>
+                !/^(ou|id|file|module|page|assign)$/i.test(k) ||
+                !/^\d{1,12}$/.test(v),
+            ))
       )
         return "";
       u.hash = "";
@@ -353,7 +369,11 @@ export async function collectVisible(
       )
     )
       continue;
-    if (source === "Mosaic" && !headers.some((h) => /date|time/i.test(h)))
+    if (
+      source === "Mosaic" &&
+      (!headers.some((h) => /^(?:course|subject|class)(?:\s|$)/i.test(h)) ||
+        !headers.some((h) => /date|time/i.test(h)))
+    )
       continue;
     const relevant =
       /frequency|assignment|quiz|title|name|course|subject|class|due|deadline|closes?|end date|start|time|component|section|day|room|location|facility|release|open|available|posted|item|event|assessment|activity|folder|type|deliverable|submission|task|project|report|discussion|presentation|reading/i;
@@ -376,6 +396,17 @@ export async function collectVisible(
         ),
       );
     if (data.length) tables.push({ headers, rows: data });
+  }
+  if (
+    source === "Mosaic" &&
+    location.hostname === "timetabletooutlook.mcmaster.ca" &&
+    !tables.length &&
+    !grid.length
+  ) {
+    const signIn = all("button,[role=button],a[href]").some((e) =>
+      /^sign in$/i.test(text(e, 80)),
+    );
+    return { status: signIn ? "sign_in" : "unavailable", selectedTerm };
   }
   const cards = [],
     datedLines = [];
@@ -520,17 +551,22 @@ export async function collectVisible(
         materials.push({ title: name, href: url });
     }
   }
-  if (
-    source === "ChildsMath" &&
-    /important dates|course list|assignments/i.test(context)
-  ) {
-    for (const a of all("a[href]").slice(0, 150))
+  if (source === "ChildsMath" && pageKind === "dates") {
+    const materialLabel =
+      /^(?:course outline|syllabus|lecture schedule|lecture notes|course materials?|(?:\d+(?:st|nd|rd|th) edition )?suggested problems|how to study|late policy|msaf faq|instructor office hours|ta information page|sample tests)$/i;
+    const folder = path.slice(0, path.lastIndexOf("/") + 1);
+    for (const a of all("a[href]").slice(0, 150)) {
+      const title = text(a, 160),
+        href = safeHref(a);
+      if (!href || !materialLabel.test(title)) continue;
+      const u = new URL(href);
       if (
-        /syllabus|course outline|lecture notes|course material/i.test(
-          text(a, 160),
-        )
+        u.pathname.toLowerCase() !== folder + "announce.php" ||
+        !u.searchParams.has("comp")
       )
-        materials.push({ title: text(a, 160), href: safeHref(a) });
+        continue;
+      materials.push({ title, href });
+    }
   }
   // Navigation candidates are visible links only, never generated API routes.
   const navigation = [];

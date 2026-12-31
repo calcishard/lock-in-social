@@ -95,6 +95,48 @@ export function stageCompanion(data: Data, reports: Report[]) {
         candidate.courses.includes(c) &&
         !data.excluded?.includes(data.courses.indexOf(c)),
     );
+    const observed = rows.size;
+    // A partial scan cannot prove a previously staged item was removed.
+    // Replace observed identities (including date changes), retain unseen ones.
+    // Classes use one identity per actual occurrence.
+    const identity = (row: CourseRecord) =>
+      JSON.stringify([
+        row.course,
+        row.type,
+        row.sourceId,
+        row.type === "Class" ? row.date : undefined,
+      ]);
+    const old = staged.get(r.source);
+    if (r.outcome === "partial" && old) {
+      const seen = new Set([...rows.values()].map(identity));
+      for (const row of old.items) {
+        if (rows.size >= 400 || seen.has(identity(row))) continue;
+        try {
+          const i = validated(row, r.source, candidate);
+          if (
+            data.blockedItems?.includes(reviewKey(row)) ||
+            (i.external && data.skipIds?.includes(i.external))
+          )
+            continue;
+          rows.set(
+            JSON.stringify([reviewKey(row), row.sourceId, row.date, row.time]),
+            row,
+          );
+        } catch {
+          /* Excluded or invalid prior record. */
+        }
+      }
+      for (const c of old.courses || []) {
+        if (courses.length >= 16) break;
+        if (
+          !courses.includes(c) &&
+          !excludedCourse(data, c) &&
+          candidate.courses.includes(c) &&
+          !data.excluded?.includes(data.courses.indexOf(c))
+        )
+          courses.push(c);
+      }
+    }
     const report: Report = {
       source: r.source,
       outcome: r.outcome,
@@ -111,7 +153,7 @@ export function stageCompanion(data: Data, reports: Report[]) {
       added: 0,
       updated: 0,
       held: 0,
-      skipped: r.items.length - rows.size,
+      skipped: r.items.length - observed,
       pending: rows.size,
       at: new Date().toISOString(),
     });

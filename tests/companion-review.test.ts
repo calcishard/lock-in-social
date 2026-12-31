@@ -182,3 +182,29 @@ test("confirmed material-only listings can use a course previously discovered on
   );
   assert.ok(result.data.items.some((i) => i.title === material.title));
 });
+
+test("partial rescans retain unseen first-import items and replace observed changed deadlines", () => {
+  const first = stageCompanion(setup(), [avenue]);
+  const emptyScan = stageCompanion(first.data, [
+    { source: "Avenue", outcome: "partial", items: [], courses: [] },
+  ]);
+  assert.equal(emptyScan.data.companionDraft!.reports[0].items.length, 3);
+  assert.equal(emptyScan.receipts[0].pending, 3);
+  assert.equal(emptyScan.receipts[0].skipped, 0);
+  const updated = stageCompanion(emptyScan.data, [
+    {
+      source: "Avenue",
+      outcome: "partial",
+      items: [{ ...assignment, date: "2027-01-23" }],
+    },
+  ]);
+  const rows = updated.data.companionDraft!.reports[0].items;
+  assert.equal(rows.length, 3);
+  assert.equal(
+    rows.find(
+      (r) =>
+        r.course === assignment.course && r.sourceId === assignment.sourceId,
+    )?.date,
+    "2027-01-23",
+  );
+});

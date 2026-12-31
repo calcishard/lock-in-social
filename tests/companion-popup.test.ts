@@ -117,3 +117,29 @@ test("an empty first-sync receipt does not masquerade as a ready import", () => 
   assert.equal(status.label, "No matching records");
   assert.equal(status.tone, "warn");
 });
+
+test("incomplete and empty scans are not green success states", () => {
+  assert.equal(
+    portalStatus(
+      {
+        results: [
+          {
+            source: "Avenue",
+            outcome: "partial",
+            received: 2,
+            incomplete: true,
+          },
+        ],
+      },
+      "Avenue",
+    ).label,
+    "Partial scan",
+  );
+  assert.equal(
+    portalStatus(
+      { results: [{ source: "Mosaic", outcome: "partial", received: 0 }] },
+      "Mosaic",
+    ).tone,
+    "warn",
+  );
+});

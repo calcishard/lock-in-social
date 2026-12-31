@@ -156,6 +156,7 @@ test("paired browser automatically checks new portal work with all tabs closed",
     C + (code === "MATH 1ZA3" ? "1zStuff/" : "1bStuff/");
   const due = (i: Item) => i.date + (i.time ? " " + i.time : "");
   let childHasImportantDates = true;
+  let mosaicSignedIn = false;
   async function collect(url: string, source: string, expand: boolean) {
     const u = new URL(url);
     const path = u.pathname;
@@ -257,8 +258,22 @@ test("paired browser automatically checks new portal work with all tabs closed",
                 .join("\n"),
           );
       }
-    } else
-      throw Error("Mosaic should not be checked within its daily interval");
+    } else {
+      // Signed-out export displays instructions instead of a timetable.
+      return mosaicSignedIn
+        ? {
+            status: "visible",
+            pageKind: "schedule",
+            title: "Your Timetable - 2026 Fall Term",
+            headings: [],
+            selectedTerm: "2026 Fall Term",
+            tables: [],
+            cards: [],
+            grid: [],
+            navigation: [],
+          }
+        : { status: "sign_in", selectedTerm: "2026 Fall Term" };
+    }
     return await collectVisible(source, expand);
   }
 
@@ -488,6 +503,29 @@ test("paired browser automatically checks new portal work with all tabs closed",
       read().items.filter((i) => i.title === "Assignment #988").length,
       1,
     );
+    assert.equal(tabs.size, 0);
+    // Change a previously synced deadline: it is held for review, not silently replaced.
+    const key = "Avenue|COMPSCI 1MD3";
+    const rows = portals.get(key)!;
+    const changedRow = rows.find(
+      (i) => i.title === "Synthetic background assignment",
+    )!;
+    changedRow.date = "2026-12-30";
+    const changed = await tick(210);
+    assert.equal(changed.find((r) => r.source === "Avenue")?.held, 1);
+    assert.equal(
+      read().items.find((i) => i.title === changedRow.title)?.date,
+      "2026-12-31",
+    );
+    // When daily Mosaic becomes due, a sign-in failure does not defer retries for a day.
+    storage.last.Mosaic = clockStart - 1440 * minute;
+    const failedLogin = await tick(240);
+    assert.equal(failedLogin.find((r) => r.source === "Mosaic")?.added, 0);
+    assert.equal(storage.last.Mosaic, clockStart - 1440 * minute);
+    mosaicSignedIn = true;
+    const recovered = await tick(270);
+    assert.ok(recovered.some((r) => r.source === "Mosaic"));
+    assert.equal(storage.last.Mosaic, clockStart + 270 * minute);
     assert.equal(tabs.size, 0);
     await message("settings", { automatic: false, follow: true });
     assert.equal(scheduled, false);

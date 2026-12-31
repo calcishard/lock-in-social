@@ -1,3 +1,4 @@
+import { validPortalQuery } from "./portal-link.js";
 import {
   courseCandidates,
   courseNumberPattern,
@@ -256,14 +257,7 @@ function safeLink(s, source) {
       return "";
     u.hash = "";
     // Keep only known numeric resource identifiers. Reject rather than transform unknown stateful links.
-    if (
-      [...u.searchParams].some(
-        ([k, v]) =>
-          !/^(ou|id|file|module|page|assign)$/i.test(k) ||
-          !/^\d{1,12}$/.test(v),
-      )
-    )
-      return "";
+    if (!validPortalQuery(u, source)) return "";
     return u.href;
   } catch {
     return "";

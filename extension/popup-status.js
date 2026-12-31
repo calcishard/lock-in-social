@@ -62,11 +62,15 @@ export function portalStatus(state, source) {
     result.skipped ? result.skipped + " skipped" : "",
   ].filter(Boolean);
   return {
-    label:
-      result.received || result.coursesAdded
+    label: result.incomplete
+      ? "Partial scan"
+      : result.received || result.coursesAdded
         ? "Pages checked"
         : "No matching records",
-    tone: "ok",
+    tone:
+      result.incomplete || !(result.received || result.coursesAdded)
+        ? "warn"
+        : "ok",
     summary: counts.join(" · "),
     detail,
   };

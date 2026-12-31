@@ -30,6 +30,8 @@ const entries = {
 const intervals = { Avenue: 30, Mosaic: 1440, ChildsMath: 60 };
 const ALARM = "lock-in-companion";
 let running = false;
+let generation = 0;
+let activeManual = false;
 const get = async () =>
   await chrome.storage.local.get([
     "handle",
@@ -257,12 +259,11 @@ function revisitUrl(url, source, page) {
     return "";
   }
 }
-async function revisit(urls, source, seen, deadline) {
+async function revisit(urls, source, seen, deadline, cancelled) {
   const pages = [];
   for (const url of urls.slice(0, 16)) {
-    if (Date.now() >= deadline) break;
+    if (cancelled() || Date.now() >= deadline) break;
     if (seen.has(url) || sourceFor(url) !== source) continue;
-    seen.add(url);
     const created = await chrome.tabs.create({ url, active: false });
     try {
       const tab = await tabComplete(created.id);
@@ -274,7 +275,9 @@ async function revisit(urls, source, seen, deadline) {
         });
         continue;
       }
-      pages.push(await readTab(tab, source, true));
+      const page = await readTab(tab, source, true);
+      if (page.status === "visible") seen.add(url);
+      pages.push(page);
     } finally {
       await chrome.tabs.remove(created.id).catch(() => {});
     }
@@ -357,7 +360,7 @@ export function avenueDateTargets(pages, cfg) {
 // ChildsMath remembers a course selection in the portal's session. Reuse a
 // single temporary tab for the selected course and its linked information.
 // Do not change any of the user's own open tabs or use assignment/marks links.
-async function followChildsMath(pages, cfg, deadline) {
+async function followChildsMath(pages, cfg, deadline, cancelled) {
   const roster = pages.filter(
     (p) => p.status === "visible" && p.pageKind === "roster",
   );
@@ -371,7 +374,10 @@ async function followChildsMath(pages, cfg, deadline) {
   ].slice(0, 8);
   let visits = 0;
   for (const target of targets) {
-    if (Date.now() >= deadline) break;
+    if (cancelled() || Date.now() >= deadline) {
+      pages.push({ status: "unavailable", failure: "scan_limit" });
+      break;
+    }
     const expected = course(target.title, cfg);
     if (!expected) continue;
     const created = await chrome.tabs.create({
@@ -414,7 +420,7 @@ async function followChildsMath(pages, cfg, deadline) {
       page = { ...page, verifiedCourse: expected };
       pages.push(page);
       const followed = new Set();
-      for (let n = 0; n < 2 && Date.now() < deadline; n++) {
+      for (let n = 0; n < 2 && !cancelled() && Date.now() < deadline; n++) {
         // The collector only exposes the ordinary Course Information and
         // Important Dates navigation links. Prioritize the latter if present.
         const link = navigationTargets(page, cfg, "ChildsMath")
@@ -466,8 +472,16 @@ async function followChildsMath(pages, cfg, deadline) {
 }
 
 // Prioritize dates over content pages and course-home menu rendering.
-export async function followPortal(pages, cfg, source, seen, deadline) {
-  if (source === "ChildsMath") return followChildsMath(pages, cfg, deadline);
+export async function followPortal(
+  pages,
+  cfg,
+  source,
+  seen,
+  deadline,
+  cancelled = () => false,
+) {
+  if (source === "ChildsMath")
+    return followChildsMath(pages, cfg, deadline, cancelled);
   const queue = avenueDateTargets(pages, cfg);
   const roster = avenueRosterCourses(pages, cfg);
   // A course shell can expose no menu links in a background tab. The classic
@@ -529,6 +543,7 @@ export async function followPortal(pages, cfg, source, seen, deadline) {
   const cap = 48;
   const concurrency = 3;
   async function visit(next) {
+    if (cancelled()) return;
     const expectedOrg = avenueOrg(next.href);
     if (
       /\/d2l\/le\/(?:content|lessons)\//i.test(next.href) &&
@@ -627,7 +642,12 @@ export async function followPortal(pages, cfg, source, seen, deadline) {
     return href;
   }
   const visited = new Set([...seen].map(visitKey));
-  while (queue.length && visits < cap && Date.now() < deadline) {
+  while (
+    queue.length &&
+    visits < cap &&
+    !cancelled() &&
+    Date.now() < deadline
+  ) {
     const batch = [];
     while (queue.length && batch.length < concurrency && visits < cap) {
       const next = queue.shift(),
@@ -648,6 +668,8 @@ export async function followPortal(pages, cfg, source, seen, deadline) {
         });
     });
   }
+  if (queue.some((next) => !visited.has(visitKey(next.href))))
+    pages.push({ status: "unavailable", failure: "scan_limit" });
   return visits;
 }
 function combine(pages, cfg, source) {
@@ -674,6 +696,9 @@ function combine(pages, cfg, source) {
 async function sync(manual) {
   if (running) return await get();
   running = true;
+  activeManual = manual;
+  const run = ++generation;
+  const cancelled = () => generation !== run;
   let connection;
   try {
     const saved = await get();
@@ -711,6 +736,7 @@ async function sync(manual) {
     let total = 0;
     let awaitingReview = false;
     for (const source of due) {
+      if (cancelled()) return await get();
       const deadline =
         Date.now() +
         (source === "Avenue" ? 70000 : source === "ChildsMath" ? 35000 : 20000);
@@ -785,21 +811,30 @@ async function sync(manual) {
             .map((p) => p.revisit)
             .filter(Boolean),
         );
-        if (!manual && saved.automatic)
+        // Always prioritize current roster navigation. Remembered pages can
+        // point to old semesters and must not consume the fresh scan's budget.
+        const following = source !== "Mosaic" && saved.follow !== false;
+        if (following && !cancelled())
+          await followPortal(pages, cfg, source, seen, deadline, cancelled);
+        const freshRoster = pages.some(
+          (p) => p.status === "visible" && p.pageKind === "roster",
+        );
+        if (
+          !manual &&
+          saved.automatic &&
+          !cancelled() &&
+          (source === "Mosaic" || (source === "Avenue" && !freshRoster))
+        )
           pages.push(
             ...(await revisit(
               remembered[source] || [],
               source,
               seen,
               deadline,
+              cancelled,
             )),
           );
-        if (
-          (source === "Avenue" || source === "ChildsMath") &&
-          (manual || saved.automatic) &&
-          saved.follow !== false
-        )
-          await followPortal(pages, cfg, source, seen, deadline);
+        if (cancelled()) return await get();
         remembered[source] = [
           ...new Set([
             ...pages.map((p) => p.revisit).filter(Boolean),
@@ -889,12 +924,26 @@ async function sync(manual) {
               (observedTerms.join(", ") || "not detected") +
               "."
             : ` Scanned ${counts("roster")} roster, ${counts("course")} course, ${counts("dates")} date lists, ${counts("content")} content lists; ${candidates} matching list links (${dateLinks} date links; ${rosterDates} roster-derived list targets), ${attempts} date visits, ${failed} unavailable, ${dated} dated rows/cards, ${pages.reduce((n, p) => n + (p.materials?.length || 0), 0)} material links. ${pages.filter((p) => p.attemptedCourse && p.status !== "visible").length} course navigation failures.${breakdown ? " By course (matched/dated): " + breakdown + "." : ""}`;
+        const incomplete = pages.some(
+          (p) =>
+            p.status !== "visible" &&
+            (p.failure === "scan_limit" ||
+              p.attemptedDateList ||
+              p.attemptedMaterialList ||
+              p.attemptedCourse),
+        );
+        const wrongTerm =
+          source === "Mosaic" &&
+          observedTerms.length > 0 &&
+          observedTerms.every((term) => termConfirmed(term, cfg) === false);
+        if (cancelled()) return await get();
         const res = await bridge(
           connection.tab,
           "sync",
           { device: saved.device, reports: [report] },
           saved.handle,
         );
+        if (cancelled()) return await get();
         if (!res.ok)
           throw Error(
             res.payload?.message || "Lock In did not accept the import.",
@@ -940,6 +989,7 @@ async function sync(manual) {
             {
               ...receipt,
               detectedCourses: report.courses.length,
+              incomplete,
               detail:
                 detail +
                 trace +
@@ -948,11 +998,16 @@ async function sync(manual) {
             },
             ...(current.results || []).filter((r) => r.source !== source),
           ],
-          last: { ...current.last, [source]: now },
+          // Failed authentication or wrong semester retries at the next alarm.
+          last:
+            report.outcome === "partial" && !wrongTerm && !incomplete
+              ? { ...current.last, [source]: now }
+              : current.last,
           remembered,
         });
         total += receipt.added + receipt.updated;
       } catch (e) {
+        if (cancelled()) return await get();
         const current = await get();
         errors.push(source);
         await set({
@@ -973,6 +1028,7 @@ async function sync(manual) {
         });
       }
     }
+    if (cancelled()) return await get();
     await set({
       message: awaitingReview
         ? "Scan complete. Open Lock In to review and confirm your first import."
@@ -987,10 +1043,12 @@ async function sync(manual) {
     if (connection?.temporary && connection.id)
       await chrome.tabs.remove(connection.id).catch(() => {});
     running = false;
+    activeManual = false;
     await set({ activeSource: "" });
   }
 }
 async function disconnect() {
+  generation++;
   const saved = await get();
   const tabs = await chrome.tabs.query({ url: SITE + "/*" });
   const tab = tabs.find((t) => origin(t.url) === SITE);
@@ -1062,6 +1120,10 @@ chrome.runtime.onMessage.addListener((msg, sender, reply) => {
       case "settings": {
         const automatic = msg.automatic === true,
           follow = msg.follow === true;
+        if (!automatic && running && !activeManual) {
+          generation++;
+          await set({ message: "Automatic sync paused." });
+        }
         await set({ automatic, follow });
         await ensureAlarm(automatic);
         return get();

@@ -494,3 +494,90 @@ test("ChildsMath parses released assignment headers from the admin page without 
     cleanup();
   }
 });
+
+test("ChildsMath retains ordinary information links and rejects unrelated or session-bearing links", async () => {
+  const info = "https://www.childsmath.ca/childsa/forms/1zStuff/announce.php";
+  const cleanup = fixture(
+    info + "?comp=dates",
+    "Course Information",
+    {
+      "a[href]": [
+        anchor(info + "?comp=1", "Course Outline", true),
+        anchor(info + "?comp=2", "Lecture Schedule", true),
+        anchor(info + "?comp=4", "9th Edition Suggested Problems", true),
+        anchor(info + "?comp=1&token=123", "Course Outline", true),
+        anchor(
+          info.replace("1zStuff", "1bStuff") + "?comp=1",
+          "Course Outline",
+          true,
+        ),
+        anchor(
+          info.replace("announce.php", "assignment.php"),
+          "Course Outline",
+          true,
+        ),
+      ],
+    },
+    {
+      innerText:
+        "Math 1AA3/1ZB3 W27\nImportant Dates\nAssignment #1: 11:59pm on Friday January 15th, 2027 (EST)",
+      getClientRects: () => [1],
+      querySelectorAll: () => [],
+    },
+  );
+  try {
+    const page = await collectVisible("ChildsMath");
+    assert.deepEqual(
+      page.materials?.map((x) => x.href),
+      [info + "?comp=1", info + "?comp=2", info + "?comp=4"],
+    );
+    const items = parsePage(
+      page,
+      { courses: ["MATH 1ZB3"], start: "2027-01-04", finish: "2027-04-22" },
+      "ChildsMath",
+    );
+    assert.equal(items.filter((x) => x.type === "Syllabus").length, 1);
+    assert.equal(items.filter((x) => x.type === "Material").length, 2);
+    assert.equal(
+      items.find((x) => x.type === "Assignment")?.date,
+      "2027-01-15",
+    );
+  } finally {
+    cleanup();
+  }
+});
+
+test("Mosaic instructions with a term heading are not a signed-in timetable", async () => {
+  const url = "https://timetabletooutlook.mcmaster.ca/";
+  const cleanup = fixture(url, "My Timetable To Outlook", {
+    "h1,h2,h3,[role=heading],d2l-navigation-course-selector": [
+      anchor("", "Your Timetable - 2026 Fall Term", true),
+    ],
+    "button,[role=button],a[href]": [anchor("", "Sign In", true)],
+  });
+  try {
+    const page = await collectVisible("Mosaic");
+    assert.equal(page.status, "sign_in");
+  } finally {
+    cleanup();
+  }
+});
+
+test("Avenue rejects assessment detail and unknown listing query selectors", async () => {
+  for (const route of [
+    "/d2l/lms/quizzing/quizzing.d2l?ou=123&qi=22",
+    "/d2l/le/content/123/viewContent/456/View",
+    "/d2l/lms/dropbox/user/folder_submit_files.d2l?ou=123",
+  ]) {
+    const cleanup = fixture(
+      "https://avenue.cllmcmaster.ca" + route,
+      "Assessment",
+      {},
+    );
+    try {
+      assert.equal((await collectVisible("Avenue")).status, "unavailable");
+    } finally {
+      cleanup();
+    }
+  }
+});
