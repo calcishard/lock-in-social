@@ -4,11 +4,14 @@ import {
   creditedMinutes,
   ensureInvitation,
   query,
-  relation,
-  seat,
 } from "@/app/server/group-store";
 import { identity, json } from "@/app/server/store";
-import { batch } from "@/db/sql";
+import { find } from "@/app/server/circle";
+import {
+  activeMember,
+  createStudyGroup,
+  mutateGroup,
+} from "@/app/server/social-mutations";
 
 export const dynamic = "force-dynamic";
 type Group = { id: string; title: string; host: string; status: string };
@@ -29,7 +32,7 @@ export async function GET(req: Request) {
   const url = new URL(req.url),
     id = url.searchParams.get("id");
   if (!id) {
-    await ensureInvitation(self);
+    await ensureInvitation(me);
     const rows = await query(
       `SELECT g.id,g.title,g.host,s.status,(SELECT COUNT(*) FROM group_seats b WHERE b.team=g.id AND b.status='joined') AS size
  FROM study_groups g JOIN group_seats s ON g.id=s.team
@@ -45,12 +48,18 @@ export async function GET(req: Request) {
   await query(
     `UPDATE group_seats SET status='joined',changed=? WHERE team=? AND status='invited' AND changed<=?
  AND EXISTS(SELECT 1 FROM members m WHERE m.handle=group_seats.handle AND m.id='peer:'||m.handle)
- AND EXISTS(SELECT 1 FROM edges e WHERE e.a=min(?,group_seats.handle) AND e.b=max(?,group_seats.handle) AND e.state='accepted')`,
+ AND EXISTS(SELECT 1 FROM edges e WHERE e.a=min(?,group_seats.handle) AND e.b=max(?,group_seats.handle) AND e.state='accepted')
+ AND ${activeMember} AND EXISTS(SELECT 1 FROM study_groups g JOIN group_seats s ON s.team=g.id WHERE g.id=? AND g.host=? AND s.handle=? AND s.status='joined')`,
     now,
     id,
     now - 12000,
     group.host,
     group.host,
+    me.id,
+    self,
+    id,
+    group.host,
+    self,
   ).run();
   const zone = await query(
     "SELECT json_extract(payload,'$.zone') AS zone FROM semester WHERE owner=?",
@@ -141,79 +150,35 @@ export async function POST(req: Request) {
     if (!title || title.length > 48)
       return fail("Choose a name up to 48 characters.");
     const key = crypto.randomUUID();
-    await batch([
-      query(
-        "INSERT INTO study_groups(id,title,host,created) VALUES(?,?,?,?)",
-        key,
-        title,
-        self,
-        now,
-      ),
-      seat(key, self, "joined", now),
-    ]);
+    if (!(await createStudyGroup(me, key, title, now))) return denied();
     return json({ id: key });
   }
   if (typeof id !== "string") return denied();
   const group = await getGroup(self, id);
   if (!group) return denied();
   const host = group.host === self;
-  let result;
+  let target;
   if (group.status === "invited") {
-    if (
-      action === "join" &&
-      (await relation(self, group.host)) === "accepted"
-    ) {
-      result = await query(
-        "UPDATE group_seats SET status='joined',changed=? WHERE team=? AND handle=? AND status='invited'",
-        now,
-        id,
-        self,
-      ).run();
-    } else if (action === "decline")
-      result = await query(
-        "DELETE FROM group_seats WHERE team=? AND handle=? AND status='invited'",
-        id,
-        self,
-      ).run();
-    else return denied();
+    if (action !== "join" && action !== "decline") return denied();
   } else if (group.status !== "joined") return denied();
   else if (!host && action === "leave") {
-    result = await query(
-      "DELETE FROM group_seats WHERE team=? AND handle=? AND status='joined'",
-      id,
-      self,
-    ).run();
+    /* member may leave */
   } else if (!host) return denied();
-  else if (action === "delete") {
-    result = await query(
-      "DELETE FROM study_groups WHERE id=? AND host=?",
-      id,
-      self,
-    ).run();
-  } else {
-    const handle = body.handle;
-    if (typeof handle !== "string" || handle === self) return fail(missing);
-    if (action === "invite") {
-      if ((await relation(self, handle)) !== "accepted") return fail(missing);
-      result = await query(
-        `INSERT OR IGNORE INTO group_seats(team,handle,status,changed) SELECT ?,?,'invited',? WHERE NOT EXISTS(
- SELECT 1 FROM group_seats s JOIN edges e ON e.a=min(s.handle,?) AND e.b=max(s.handle,?) WHERE s.team=? AND e.state='blocked' AND s.status='joined')`,
-        id,
-        handle,
-        now,
-        handle,
-        handle,
-        id,
-      ).run();
-      if (!result.changes) return fail(missing);
-    } else if (action === "cancel" || action === "remove") {
-      result = await query(
-        "DELETE FROM group_seats WHERE team=? AND handle=? AND status=?",
-        id,
-        handle,
-        action === "cancel" ? "invited" : "joined",
-      ).run();
-    } else return denied();
+  else if (action !== "delete") {
+    if (!["invite", "cancel", "remove"].includes(String(action)))
+      return denied();
+    if (typeof body.handle !== "string" || body.handle === self)
+      return fail(missing);
+    target = await find(body.handle);
+    if (!target) return fail(missing);
   }
+  const result = await mutateGroup(
+    me,
+    group,
+    String(action),
+    now,
+    target ?? undefined,
+  );
+  if (action === "invite" && !result.changes) return fail(missing);
   return result.changes ? json({ ok: true }) : denied();
 }

@@ -39,6 +39,7 @@ export function usePlanner() {
   const [hasSavedCourses, setHasSavedCourses] = useState(false);
   const [saveError, setSaveError] = useState("");
   const [formVersion, setFormVersion] = useState(0);
+  const [revision, setRevision] = useState(0);
   const base = useRef<Snapshot>({ revision: 0, data: empty });
   const pending = useRef<Data | null>(null);
   const busy = useRef(false);
@@ -51,6 +52,7 @@ export function usePlanner() {
 
   const adoptSnapshot = useCallback((snapshot: Snapshot) => {
     base.current = snapshot;
+    setRevision(snapshot.revision);
     loaded.current = true;
     setInitialLoaded(true);
     setHasSavedCourses(snapshot.data.courses.length > 0);
@@ -295,6 +297,7 @@ export function usePlanner() {
     hasSavedCourses,
     saveError,
     formVersion,
+    revision,
     save,
     flush,
     read,

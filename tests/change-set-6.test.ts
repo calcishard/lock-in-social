@@ -420,3 +420,77 @@ test("09 importer invalidates cancellation-only previews on source and course sc
     dom.window.close();
   }
 });
+
+test("06 stale open-tab observations cannot withdraw a verified pending correction", () => {
+  const d = approved();
+  const first = acceptBatch(d, "device", batches(d, report([assignment]))[0]);
+  const later = acceptBatch(
+    first.data,
+    "device",
+    batches(first.data, report([{ ...assignment, date: "2027-01-22" }]))[0],
+  );
+  const stale = makeBatches(report([assignment]), later.data, {
+    complete: false,
+    reasons: [
+      "navigation disabled; open page not freshness verified",
+      "course navigation disabled",
+    ],
+    rows: 1,
+    courses: 1,
+  })[0];
+  const result = acceptBatch(later.data, "device", stale);
+  assert.deepEqual(result.data.items, later.data.items);
+  assert.deepEqual(result.data.conflicts, later.data.conflicts);
+  assert.equal(
+    result.data.companionSources?.Avenue?.lastUsable?.at,
+    later.data.companionSources?.Avenue?.lastUsable?.at,
+  );
+  assert.equal(result.receipt.outcome, "unavailable");
+});
+
+test("11 archived attendance is excluded from progress while sync-excluded attendance counts", async () => {
+  const { progressFor } = await import("@/app/planner/selectors");
+  const d = setup();
+  d.courses.push("COMPSCI 1DM3");
+  d.archivedCourses = [0];
+  d.excluded = [0, 1];
+  d.items = [0, 1].map((c) => ({
+    ...newItem("Class", c, d.start),
+    id: "class-" + c,
+    status: "Attended",
+  }));
+  const stats = progressFor(d, d.start, d.finish);
+  assert.equal(stats.total.classes, 1);
+  assert.equal(stats.total.att, 1);
+  assert.equal(stats.byCourse[1].att, 1);
+});
+
+test("11 archived classes cannot be checked in, while sync-excluded classes remain eligible", async () => {
+  const { attendanceEligible } = await import("@/app/planner/location");
+  const d = setup();
+  d.courses.push("OTHER 300");
+  d.archivedCourses = [0];
+  d.excluded = [0, 1];
+  const item = {
+    ...newItem("Class", 0, d.start),
+    date: d.start,
+    time: "09:00",
+    end: "10:00",
+  };
+  assert.equal(attendanceEligible(d, item, d.start, "09:15"), false);
+  assert.equal(
+    attendanceEligible(d, { ...item, c: 1 }, d.start, "09:15"),
+    true,
+  );
+});
+
+test("11 solo and room course eligibility distinguishes sync exclusions from archival", async () => {
+  const { studyCourseEligible } = await import("@/app/planner/solo-timer");
+  const data = setup();
+  assert.equal(studyCourseEligible({ ...data, excluded: [0] }, 0), true);
+  assert.equal(
+    studyCourseEligible({ ...data, archivedCourses: [0] }, 0),
+    false,
+  );
+  assert.equal(studyCourseEligible(data, 100), false);
+});

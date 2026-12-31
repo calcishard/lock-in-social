@@ -1,7 +1,11 @@
 import { boundedJson } from "@/app/server/request-json";
 import { todayISO } from "@/app/dates";
 import { key, study } from "@/app/model";
-import { elapsedAt, transition } from "@/app/planner/solo-timer";
+import {
+  elapsedAt,
+  transition,
+  studyCourseEligible,
+} from "@/app/planner/solo-timer";
 import { identity, json, load, write } from "@/app/server/store";
 
 export const dynamic = "force-dynamic";
@@ -40,10 +44,7 @@ export async function POST(req: Request) {
       if (solo) return changed();
       const c = body.course;
       if (
-        typeof c !== "number" ||
-        !Number.isInteger(c) ||
-        !data.courses[c] ||
-        data.excluded?.includes(c) ||
+        !studyCourseEligible(data, c) ||
         body.semesterId !== data.semesterId ||
         !body.courseId ||
         body.courseId !== data.courseIds?.[c] ||

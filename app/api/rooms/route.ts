@@ -1,6 +1,7 @@
 import { boundedJson } from "@/app/server/request-json";
 import { peers } from "@/app/server/circle";
 import { liveHosts, query, relation } from "@/app/server/group-store";
+import { studyCourseEligible } from "@/app/planner/solo-timer";
 import { identity, json, load } from "@/app/server/store";
 import {
   grace,
@@ -163,7 +164,7 @@ export async function POST(req: Request) {
     const { data } = current;
     if (data.solo)
       return json({ message: "Finish your solo timer first." }, 409);
-    if (!Number.isInteger(course) || !data.courses[course])
+    if (!studyCourseEligible(data, course))
       return json({ message: "Choose a course first." }, 400);
     if (
       !semesterId ||

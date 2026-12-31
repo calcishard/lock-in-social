@@ -1,3 +1,4 @@
+import { studyCourseEligible } from "@/app/planner/solo-timer";
 import { todayISO } from "@/app/dates";
 import { key, study } from "@/app/model";
 import { load, write } from "@/app/server/store";
@@ -33,7 +34,12 @@ export async function startRoomSeat(
   const { data, owner, revision } = snapshot;
   const semesterId = data.semesterId,
     courseId = data.courseIds?.[course];
-  if (!semesterId || !courseId || data.solo || data.excluded?.includes(course))
+  if (
+    !semesterId ||
+    !courseId ||
+    data.solo ||
+    !studyCourseEligible(data, course)
+  )
     return false;
   // The revision guard and seat insert serialize against any reset or solo start.
   const result = await query(
@@ -41,7 +47,19 @@ export async function startRoomSeat(
     SELECT ?,?,?,?,?,?,0,?,?,? WHERE (SELECT COUNT(*) FROM table_sessions WHERE room=? AND seen>?)<6
     AND EXISTS(SELECT 1 FROM members WHERE id=? AND handle=?)
     AND NOT EXISTS(SELECT 1 FROM account_deletions WHERE owner=?)
-    AND EXISTS(SELECT 1 FROM semester WHERE owner=? AND revision=? AND json_extract(payload,'$.semesterId')=? AND json_extract(payload,'$.solo') IS NULL)`,
+    AND EXISTS(SELECT 1 FROM semester WHERE owner=? AND revision=? AND json_extract(payload,'$.semesterId')=? AND json_extract(payload,'$.solo') IS NULL)
+    AND (
+      ?='f:'||?
+      OR (substr(?,1,2)='g:' AND EXISTS(
+        SELECT 1 FROM study_groups g JOIN group_seats s ON s.team=g.id
+        WHERE g.id=substr(?,3) AND s.handle=? AND s.status='joined'))
+      OR (substr(?,1,2)='f:' AND EXISTS(
+        SELECT 1 FROM members h JOIN edges e
+        ON e.a=min(h.handle,?) AND e.b=max(h.handle,?) AND e.state='accepted'
+        JOIN table_sessions t ON t.handle=h.handle AND t.room='f:'||h.handle
+        WHERE h.handle=substr(?,3) AND t.seen>?
+        AND NOT EXISTS(SELECT 1 FROM account_deletions d WHERE d.owner=h.id)))
+    )`,
     handle,
     crypto.randomUUID(),
     room,
@@ -59,6 +77,16 @@ export async function startRoomSeat(
     owner,
     revision,
     semesterId,
+    room,
+    handle,
+    room,
+    room,
+    handle,
+    room,
+    handle,
+    handle,
+    room,
+    now - grace,
   ).run();
   return !!result.changes;
 }

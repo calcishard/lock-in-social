@@ -51,6 +51,7 @@ export default function Planner({ viewer }: { viewer: Viewer }) {
     hasSavedCourses,
     saveError,
     formVersion,
+    revision,
     save,
     flush,
     read,
@@ -276,6 +277,7 @@ export default function Planner({ viewer }: { viewer: Viewer }) {
             data={data}
             save={save}
             state={state}
+            revision={revision}
             key={formVersion}
             initialSetup
           />
@@ -579,6 +581,7 @@ export default function Planner({ viewer }: { viewer: Viewer }) {
               data={data}
               save={save}
               state={state}
+              revision={revision}
               key={formVersion}
               roomActive={!!room.mine}
               goRoom={() => go("rooms")}

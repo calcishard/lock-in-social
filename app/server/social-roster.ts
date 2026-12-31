@@ -74,7 +74,7 @@ export async function readSocial(
       self,
       self,
     ).first<number>("n"),
-    inviteCount(self),
+    inviteCount(me),
   ]);
   if (!own) return null;
   const zone = own.summary

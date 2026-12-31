@@ -1,6 +1,6 @@
 import { boundedJson } from "@/app/server/request-json";
 import { localTime, todayISO } from "@/app/dates";
-import { inClass } from "@/app/planner/location";
+import { attendanceEligible } from "@/app/planner/location";
 import { json, keep, load, owner, secret, write } from "@/app/server/store";
 
 export const dynamic = "force-dynamic";
@@ -37,7 +37,7 @@ export async function POST(req: Request) {
     action !== "attend" ||
     matched !== true ||
     !i ||
-    !inClass(i, todayISO(data.zone), localTime(data.zone))
+    !attendanceEligible(data, i, todayISO(data.zone), localTime(data.zone))
   )
     return json({ message: "Check in during class on your device." }, 400);
   if (i.status === "Attended") return json({ message: "Already checked in." });

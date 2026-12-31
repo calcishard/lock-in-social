@@ -5,6 +5,7 @@ import type { CSSProperties } from "react";
 import { isTheme, original, palettes } from "@/app/profile/appearance";
 import { brandColors, brandFiles } from "@/app/profile/brand";
 import { owner, secret } from "@/app/server/store";
+import { PushCleanup } from "@/app/settings/push-cleanup";
 
 // Layer order is deliberate. Base styles must precede theme and feature overrides.
 import "@/app/styles/globals.css";
@@ -57,6 +58,7 @@ export default async function RootLayout({
         <meta name="theme-color" content={brandColors[theme]} />
       </head>
       <body className="antialiased">
+        <PushCleanup />
         {authConfigured() ? (
           <ClerkProvider>{children}</ClerkProvider>
         ) : (

@@ -20,7 +20,15 @@ The Node 22 CI workflow runs lint, check, production build, lint again and origi
 
 Public sign-in and sign-up disclose independence and mailbox eligibility before the auth form, with public privacy, terms and support links. Set a monitored support address. Provider keys never belong in Git. Clerk verification still checks a verified primary McMaster email; a mailbox is not evidence of enrolment.
 
-Source and extension release 0.3.0, protocol 2. The package verifier checks the exact host/ordinary permissions, version, origin, entry point and actual extracted ZIP. The test origin is reserved for packaging checks. Keep staging and production origins and databases separate. Do not attach prior pilot data to a different Clerk identity by matching email or handle alone.
+Source and extension release 0.3.0, protocol 2, companion contract 2.1. Pairing and status checks reject mismatched origins or contract claims (HTTP 426). The package verifier checks the exact host/ordinary permissions, version, origin, entry point and actual extracted ZIP. The test origin is reserved for packaging checks. Keep staging and production origins and databases separate. Do not attach prior pilot data to a different Clerk identity by matching email or handle alone.
+
+## Pre-staging integrity follow-up
+
+- Back up the staging database and run `npm run db:migrate` before using the new build. Migration 0007 adds a nullable unique push revocation token; existing subscriptions acquire one on their next authenticated status check. New registrations rotate their token. Failed unregistration is queued locally, retried on page load, focus or connectivity recovery, and can revoke only that registration. Legacy subscriptions without a cached token can be retried by endpoint hash when the original account returns. Clearing browser storage manually discards the local retry queue.
+- Set `LOCK_IN_ORIGIN` to the exact staging origin, build the website and package the companion for that same origin. Do not install the production-origin package into a different staging origin. Confirm the contract and origin in the returned paired config before enabling automatic sync; test a mismatched package and verify no university portal visits.
+- In the first-import exercise, exclude a course in Avenue, re-run Mosaic, then explicitly include it in the remaining preview. Verify that its course and selected items persist, and Avenue is not silently re-approved.
+- In the restart exercise, start Chrome offline with automatic sync enabled, reconnect, and wait for the next alarm. Disabling navigation must prevent stale open tabs from updating the planner. A signed-out popup must not reveal the cached account or diagnostic details.
+- In the account exercise, interleave a stale reset and fresh save, group-member removal and room entry, friend requests/invites and account deletion. Disconnect push while offline, sign out, reconnect on the sign-in page and confirm the queued registration is removed. Register again under a second account and replay the old token; only the old registration may be affected.
 
 ## Final release exercise (manual staging gate)
 

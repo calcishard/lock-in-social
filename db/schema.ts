@@ -121,6 +121,7 @@ export const pushRegistrations = sqliteTable(
     endpoint: text("endpoint").primaryKey(),
     owner: text("owner").notNull(),
     subscription: text("subscription").notNull(),
+    cleanupToken: text("cleanup_token").unique(),
   },
   (t) => [index("push_owner").on(t.owner)],
 );

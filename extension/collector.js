@@ -777,34 +777,63 @@ export async function collectVisible(
     // Expand only the explicitly labelled read-only menu control on an owned
     // temporary tab. A group item's href is a material destination, not a
     // navigation target. Never follow it during collection.
-    const group = all(
-      'button[aria-expanded],[role="button"][aria-expanded],a[aria-expanded]',
-    ).find(
-      (e) =>
-        /^Sample Tests$/i.test(text(e, 80)) &&
-        (!e.href ||
-          (new URL(e.href, location.href).pathname === location.pathname &&
-            new URL(e.href, location.href).search === location.search)),
-    );
-    const groupId = group?.getAttribute?.("aria-controls");
-    if (group?.getAttribute?.("aria-expanded") === "false") {
-      if (expandMenu) {
+    const controls = () =>
+      all(
+        'button[aria-expanded],[role="button"][aria-expanded],a[aria-expanded]',
+      ).filter(
+        (e) =>
+          /^(?:Sample (?:Tests|Exams|Midterms)|Course Materials|Lecture Notes|Suggested Problems)$/i.test(
+            text(e, 80),
+          ) &&
+          (!e.href ||
+            (new URL(e.href, location.href).pathname === location.pathname &&
+              new URL(e.href, location.href).search === location.search)),
+      );
+    const groupLink = (a) => {
+      const href = safeHref(a);
+      if (
+        !href ||
+        !text(a, 160) ||
+        /\b(?:start attempt|take quiz|submit|grade report|marks)\b/i.test(
+          text(a, 160),
+        )
+      )
+        return false;
+      const u = new URL(href);
+      return (
+        u.pathname.toLowerCase() === path &&
+        (u.searchParams.has("get_content") ||
+          u.searchParams.has("get_group_content"))
+      );
+    };
+    const groupPanels = new Set();
+    const groups = cap(controls(), 4, "sample group cap");
+    for (const [index, group] of groups.entries()) {
+      const groupId = group.getAttribute("aria-controls");
+      if (expandMenu && group.getAttribute("aria-expanded") === "false")
         group.click();
-        for (let i = 0; i < 20; i++) {
-          await new Promise((resolve) => setTimeout(resolve, 80));
-          roots = shadowRoots();
-          if (
-            group.getAttribute("aria-expanded") === "true" &&
-            (!groupId ||
-              all("[id]").some(
-                (e) => e.id === groupId && e.querySelector?.("a[href]"),
-              ))
-          )
-            break;
+      let verified = false;
+      for (let i = 0; i < (expandMenu ? 25 : 1); i++) {
+        roots = shadowRoots();
+        const current = controls()[index];
+        const panel = groupId
+          ? all("[id]").find((e) => e.id === groupId)
+          : current?.nextElementSibling;
+        const ready =
+          panel &&
+          visible(panel) &&
+          panel.getAttribute("aria-busy") !== "true" &&
+          !panel.querySelector('[aria-busy="true"],[role="progressbar"]') &&
+          [...panel.querySelectorAll("a[href]")].some(groupLink);
+        if (current?.getAttribute("aria-expanded") === "true" && ready) {
+          groupPanels.add(panel);
+          verified = true;
+          break;
         }
+        if (expandMenu) await new Promise((resolve) => setTimeout(resolve, 80));
       }
-      if (group.getAttribute("aria-expanded") !== "true")
-        coverageReasons.push("sample group not expanded");
+      if (!verified)
+        coverageReasons.push("sample group resources not verified");
     }
     const materialLabel =
       /^(?:course outline|syllabus|lecture schedule|lecture notes|course materials?|(?:\d+(?:st|nd|rd|th) edition )?suggested problems|how to study|late policy|msaf faq|instructor office hours|ta information page|sample tests)$/i;
@@ -817,9 +846,7 @@ export async function collectVisible(
         !(
           materialLabel.test(title) ||
           /^sample (?:test|exam|midterm)(?:\s+[#\d]+)?$/i.test(title) ||
-          (groupId &&
-            all("[id]").some((e) => e.id === groupId && e.contains?.(a)) &&
-            /^(?:test [#\d]+|remaining material|sample exam)$/i.test(title))
+          ([...groupPanels].some((e) => e.contains?.(a)) && groupLink(a))
         )
       )
         continue;

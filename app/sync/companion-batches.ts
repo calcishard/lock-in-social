@@ -192,7 +192,11 @@ export function acceptBatch(data: Data, device: string, batch: Batch) {
           ...state,
           lastReceipt: receipt,
           scanHistory,
-          currentAttempt: { outcome, at: receipt.at, coverage: effective },
+          currentAttempt: {
+            outcome: receipt.outcome,
+            at: receipt.at,
+            coverage: effective,
+          },
           scan: {
             id: batch.scanId,
             device,

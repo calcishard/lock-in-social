@@ -2,7 +2,7 @@ import { deviceKey, localPins, post } from "@/app/client";
 import { clock, localTime, todayISO } from "@/app/dates";
 import { type Data } from "@/app/model";
 import { inRange, validReading } from "@/app/planner/attendance";
-import { inClass, locKey } from "@/app/planner/location";
+import { attendanceEligible, locKey } from "@/app/planner/location";
 import { useLocationReading } from "@/app/planner/location-check";
 import { MapPin } from "lucide-react";
 import { useEffect, useEffectEvent, useRef, useState } from "react";
@@ -28,7 +28,7 @@ export function CheckIn({
   const date = todayISO(data.zone);
   const time = localTime(data.zone);
   const current = data.items.find(
-    (i) => inClass(i, date, time) && i.status !== "Attended",
+    (i) => attendanceEligible(data, i, date, time) && i.status !== "Attended",
   );
   const message = feedback?.id === current?.id ? (feedback?.message ?? "") : "";
   const { measure, display } = useLocationReading(current?.id);
@@ -38,7 +38,12 @@ export function CheckIn({
       !current ||
       !ready ||
       working ||
-      !inClass(current, todayISO(data.zone), localTime(data.zone)) ||
+      !attendanceEligible(
+        data,
+        current,
+        todayISO(data.zone),
+        localTime(data.zone),
+      ) ||
       document.hidden
     )
       return;
@@ -50,7 +55,12 @@ export function CheckIn({
       const fix = await measure();
       if (
         document.hidden ||
-        !inClass(current, todayISO(data.zone), localTime(data.zone))
+        !attendanceEligible(
+          data,
+          current,
+          todayISO(data.zone),
+          localTime(data.zone),
+        )
       )
         return;
       if (!validReading(fix, Date.now()))

@@ -456,3 +456,239 @@ test("16 push rejection removes only permanent endpoints; save completion is ind
     else process.env.LOCK_IN_ORIGIN = oldOrigin;
   }
 });
+
+test("11 seat insertion checks membership at commit and allows sync-excluded courses", async () => {
+  const { startRoomSeat } = await import("@/app/server/room-lifecycle");
+  const old = await account("seat-race");
+  const host = await account("seat-host");
+  assert.ok(
+    await startRoomSeat(host, "seat-host", "f:seat-host", 0, Date.now()),
+  );
+  await query(
+    "INSERT INTO edges(pair,a,b,sender,state,changed) VALUES(?,?,?,?,?,?)",
+    "seat-host:seat-race",
+    "seat-host",
+    "seat-race",
+    "seat-host",
+    "accepted",
+    Date.now(),
+  ).run();
+  await query("DELETE FROM edges WHERE pair=?", "seat-host:seat-race").run();
+  assert.equal(
+    await startRoomSeat(old, "seat-race", "f:seat-host", 0, Date.now()),
+    false,
+  );
+  await query(
+    "INSERT INTO study_groups(id,title,host,created) VALUES(?,?,?,?)",
+    "seat-group",
+    "Group",
+    "seat-host",
+    Date.now(),
+  ).run();
+  await query(
+    "INSERT INTO group_seats(team,handle,status,changed) VALUES(?,?,?,?)",
+    "seat-group",
+    "seat-race",
+    "invited",
+    Date.now(),
+  ).run();
+  assert.equal(
+    await startRoomSeat(old, "seat-race", "g:seat-group", 0, Date.now()),
+    false,
+  );
+  const excluded = { ...old.data, excluded: [0] };
+  assert.ok(await write(old, excluded));
+  const fresh = await load("seat-race");
+  assert.ok(
+    await startRoomSeat(fresh, "seat-race", "f:seat-race", 0, Date.now()),
+  );
+});
+
+test("11 reset scope rejects stale revisions and previous terms without replacing backups", async () => {
+  const old = await account("expected-reset");
+  const { resetSemester } = await import("@/app/server/store");
+  await keep("semester-backup:expected-reset", { prior: true });
+  const scope = { semesterId: old.data.semesterId!, revision: old.revision };
+  assert.ok(await write(old, { ...old.data, goal: 90 }));
+  const fresh = await load(old.owner);
+  assert.equal(await resetSemester(fresh, semester(), scope), undefined);
+  assert.deepEqual(await secret("semester-backup:expected-reset"), {
+    prior: true,
+  });
+  assert.ok(
+    await resetSemester(fresh, semester(), {
+      semesterId: fresh.data.semesterId!,
+      revision: fresh.revision,
+    }),
+  );
+  const next = await load(old.owner);
+  assert.notEqual(next.data.semesterId, scope.semesterId);
+  assert.equal(
+    await resetSemester(next, semester(), {
+      semesterId: scope.semesterId,
+      revision: next.revision,
+    }),
+    undefined,
+  );
+});
+
+test("16 stale social mutations cannot recreate deleted identities or claim reused handles", async () => {
+  const { mutateFriend, createStudyGroup, mutateGroup } = await import(
+    "@/app/server/social-mutations"
+  );
+  const { deleteAccount } = await import("@/app/server/account-deletion");
+  const first = { id: "social-old", handle: "social-old" },
+    other = { id: "social-new", handle: "social-new" };
+  await account(first.id);
+  await account(other.id);
+  assert.equal((await mutateFriend(first, other, "request", 1)).changes, 1);
+  assert.equal((await mutateFriend(other, first, "accept", 2)).changes, 1);
+  assert.equal(await createStudyGroup(other, "race-group", "Test", 3), true);
+  assert.equal(
+    (
+      await mutateGroup(
+        other,
+        { id: "race-group", host: other.handle },
+        "invite",
+        4,
+        first,
+      )
+    ).changes,
+    1,
+  );
+  assert.equal(
+    (
+      await mutateGroup(
+        first,
+        { id: "race-group", host: other.handle },
+        "join",
+        5,
+      )
+    ).changes,
+    1,
+  );
+  await deleteAccount(first.id, first.handle, null);
+  assert.equal((await mutateFriend(first, other, "request", 6)).changes, 0);
+  assert.equal((await mutateFriend(other, first, "request", 6)).changes, 0);
+  assert.equal(await createStudyGroup(first, "orphan", "Test", 7), false);
+  assert.equal(
+    (
+      await mutateGroup(
+        other,
+        { id: "race-group", host: other.handle },
+        "invite",
+        8,
+        first,
+      )
+    ).changes,
+    0,
+  );
+  assert.equal(
+    await query(
+      "SELECT 1 FROM edges WHERE a=? OR b=?",
+      first.handle,
+      first.handle,
+    ).first(),
+    null,
+  );
+  assert.equal(
+    await query(
+      "SELECT 1 FROM group_seats WHERE handle=?",
+      first.handle,
+    ).first(),
+    null,
+  );
+  await query(
+    "INSERT INTO members(id,handle,joined) VALUES(?,?,?)",
+    "replacement",
+    first.handle,
+    9,
+  ).run();
+  assert.equal((await mutateFriend(first, other, "request", 10)).changes, 0);
+  assert.equal((await mutateFriend(other, first, "request", 10)).changes, 0);
+  assert.equal(
+    await createStudyGroup(first, "orphan-reused", "Test", 11),
+    false,
+  );
+  assert.equal(
+    (
+      await mutateFriend(
+        other,
+        { id: "replacement", handle: first.handle },
+        "request",
+        12,
+      )
+    ).changes,
+    1,
+  );
+});
+
+test("16 cleanup capability survives sign-out but never revokes a newer registration", async () => {
+  const { registerPush, registrationStatus, revokePushToken, pushRegistered } =
+    await import("@/app/server/push");
+  await account("cleanup-a");
+  await account("cleanup-b");
+  const sub = {
+    endpoint: "https://fcm.googleapis.com/fcm/send/cleanup",
+    expirationTime: null,
+    keys: { p256dh: "test", auth: "test" },
+  };
+  const old = await registerPush("cleanup-a", sub);
+  assert.ok(old);
+  const hash = Buffer.from(
+    await crypto.subtle.digest(
+      "SHA-256",
+      new TextEncoder().encode(sub.endpoint),
+    ),
+  ).toString("hex");
+  assert.equal((await registrationStatus("cleanup-a", hash)).cleanupToken, old);
+  const fresh = await registerPush("cleanup-b", sub);
+  assert.ok(fresh);
+  assert.notEqual(old, fresh);
+  await revokePushToken(old!);
+  assert.equal(await pushRegistered("cleanup-b", sub.endpoint), true);
+  await revokePushToken(fresh!);
+  await revokePushToken(fresh!);
+  assert.equal(await pushRegistered("cleanup-b", sub.endpoint), false);
+});
+
+test("16 parallel deletion and relationship/group creation leave no orphaned state", async () => {
+  const { mutateFriend, createStudyGroup, mutateGroup } = await import(
+    "@/app/server/social-mutations"
+  );
+  const { deleteAccount } = await import("@/app/server/account-deletion");
+  for (const reverse of [false, true]) {
+    const id = "parallel-delete-" + Number(reverse),
+      peer = "parallel-peer-" + Number(reverse);
+    const me = { id, handle: id },
+      other = { id: peer, handle: peer };
+    await account(id);
+    await account(peer);
+    assert.equal((await mutateFriend(me, other, "request", 1)).changes, 1);
+    assert.equal((await mutateFriend(other, me, "accept", 2)).changes, 1);
+    const group = "parallel-group-" + Number(reverse);
+    await createStudyGroup(other, group, "Race", 3);
+    const deletion = () => deleteAccount(id, id, null);
+    const writes = () =>
+      Promise.all([
+        createStudyGroup(me, "owned-" + id, "Race", 4),
+        mutateGroup(other, { id: group, host: peer }, "invite", 4, me),
+        mutateFriend(me, other, "block", 4),
+      ]);
+    await Promise.all(
+      reverse ? [deletion(), writes()] : [writes(), deletion()],
+    );
+    assert.equal(
+      await query("SELECT 1 FROM edges WHERE a=? OR b=?", id, id).first(),
+      null,
+    );
+    assert.equal(
+      await query("SELECT 1 FROM group_seats WHERE handle=?", id).first(),
+      null,
+    );
+    assert.equal(
+      await query("SELECT 1 FROM study_groups WHERE host=?", id).first(),
+      null,
+    );
+  }
+});

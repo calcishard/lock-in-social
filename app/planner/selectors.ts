@@ -51,7 +51,11 @@ export function progressFor(data: Data, from: string, to: string) {
   for (const item of data.items) {
     const m = byCourse[item.c];
     if (!m) continue;
-    if (item.type === "Class" && contains(item.date)) {
+    if (
+      item.type === "Class" &&
+      contains(item.date) &&
+      !data.archivedCourses?.includes(item.c)
+    ) {
       m.classes++;
       if (item.status === "Attended") m.att++;
     } else if (

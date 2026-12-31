@@ -10,10 +10,12 @@ import {
 } from "./parser.js";
 import { collectVisible } from "./collector.js";
 import { siteRequest } from "./site-bridge.js";
-import { validTheme, themeName, themeIcons } from "./themes.js";
+import { validTheme, themeIcons } from "./themes.js";
 
 import { makeBatches } from "./batches.js";
 import { SITE } from "./site-config.js";
+import { COMPANION_PROTOCOL, COMPANION_CONTRACT } from "./release-contract.js";
+import { releaseMatches, publicPopupState } from "./pairing-status.js";
 const hosts = {
   Avenue: ["avenue.cllmcmaster.ca", "avenue.mcmaster.ca"],
   Mosaic: [
@@ -35,6 +37,52 @@ let running = false;
 let generation = 0;
 let activeManual = false;
 let authorizeNavigation;
+let verification = { status: "unverified", handle: "", device: "", at: 0 };
+let verifying;
+function markVerification(saved, status) {
+  verification = {
+    status,
+    handle: saved.handle,
+    device: saved.device,
+    at: Date.now(),
+  };
+}
+async function popupState() {
+  const state = await get();
+  return publicPopupState(state, verification, running);
+}
+async function verifyPopup(force = false) {
+  const saved = await get();
+  if (!saved.handle || !saved.device) return;
+  if (verifying) return verifying;
+  if (
+    !force &&
+    verification.handle === saved.handle &&
+    verification.device === saved.device &&
+    Date.now() - verification.at < 10000
+  )
+    return;
+  // Only the Lock In session is contacted; never open university portals to
+  // show a popup. When the website is closed, temporarily open it for proof.
+  markVerification(saved, "unverified");
+  verifying = (async () => {
+    let connection;
+    try {
+      connection = await siteTab("sync");
+      await checkedPairing(connection.tab, saved);
+    } catch {
+      // checkedPairing records the reason, including a revoked pairing.
+      if (verification.status === "unverified")
+        markVerification(saved, "offline");
+    } finally {
+      if (connection?.temporary && connection.id)
+        await closeTemporary(connection.id);
+    }
+  })().finally(() => {
+    verifying = undefined;
+  });
+  return verifying;
+}
 const ownedTabs = new Set();
 const get = async () =>
   await chrome.storage.local.get([
@@ -63,7 +111,7 @@ const set = async (values) => chrome.storage.local.set(values);
 const optedIn = (s) => s.automatic === true && s.automaticConsent === true;
 const revoked = (res) =>
   res?.status === 403 && res.payload?.code === "PAIRING_REVOKED";
-async function clearPairing(message, expected) {
+async function clearPairing(message, expected, status = "disconnected") {
   const live = await get();
   if (
     expected &&
@@ -71,6 +119,7 @@ async function clearPairing(message, expected) {
   )
     return;
   generation++;
+  markVerification(live, status);
   await chrome.alarms.clear(ALARM);
   await recoverTemporary();
   await chrome.storage.local.remove([
@@ -106,15 +155,30 @@ async function checkedPairing(tab, saved, authorize = false) {
     await clearPairing(
       "Pairing revoked in Lock In. Connect again to resume.",
       saved,
+      "revoked",
     );
     throw Error("Pairing revoked in Lock In. Connect again to resume.");
   }
-  if (!response.ok || response.payload?.handle !== saved.handle)
+  const live = await get();
+  if (live.handle !== saved.handle || live.device !== saved.device)
+    throw Error("Pairing changed. Reconnect in Lock In.");
+  if (
+    response.status === 426 ||
+    (response.ok && !releaseMatches(response.payload, SITE))
+  ) {
+    markVerification(saved, "incompatible");
+    throw Error("Update Lock In Companion and verify the website origin.");
+  }
+  if (!response.ok || response.payload?.handle !== saved.handle) {
+    const signedOut = response.status === 401 || response.ok;
+    markVerification(saved, signedOut ? "signed_out" : "offline");
     throw Error(
-      response.status === 401
+      signedOut
         ? "Sign into the paired Lock In account. Portal checks paused."
         : "Lock In unavailable. Pairing retained; retry when connected.",
     );
+  }
+  markVerification(saved, "verified");
   return response.payload;
 }
 
@@ -194,7 +258,16 @@ async function bridge(tab, action, payload, handle) {
     chrome.scripting.executeScript({
       target: { tabId: tab.id },
       func: siteRequest,
-      args: [action, payload || {}, handle || ""],
+      args: [
+        action,
+        {
+          ...payload,
+          ...(action === "appearance"
+            ? {}
+            : { contract: COMPANION_CONTRACT, origin: SITE }),
+        },
+        handle || "",
+      ],
     }),
     12000,
   );
@@ -227,6 +300,10 @@ async function refreshTheme(tab, paired) {
   const current = await get();
   if (current.handle !== saved.handle || current.device !== saved.device)
     return;
+  if (result?.status === 401) {
+    markVerification(saved, "signed_out");
+    return;
+  }
   if (result?.ok && validTheme(result.payload?.theme)) {
     if (current.theme !== result.payload.theme)
       await set({ theme: result.payload.theme });
@@ -264,10 +341,16 @@ async function pair() {
   const state = await get();
   const { tab } = await siteTab("pair");
   const info = await bridge(tab, "get", null, "").catch(() => ({ ok: false }));
-  if (!info.ok || !info.payload?.handle)
+  if (info.status === 426 || (info.ok && !releaseMatches(info.payload, SITE))) {
+    markVerification(state, "incompatible");
+    throw Error("Update Lock In Companion and verify the website origin.");
+  }
+  if (!info.ok || !info.payload?.handle) {
+    markVerification(state, info.status === 401 ? "signed_out" : "offline");
     throw Error(
       "Sign into Lock In Social and complete your planner setup, then click Connect again.",
     );
+  }
   if (
     !info.payload.start ||
     !info.payload.finish ||
@@ -278,7 +361,7 @@ async function pair() {
     throw Error("Disconnect the existing paired account first.");
   const device = state.device || crypto.randomUUID();
   const res = await bridge(tab, "pair", { device }, info.payload.handle);
-  if (!res.ok)
+  if (!res.ok || !releaseMatches(res.payload, SITE))
     throw Error("Could not pair this browser. Sign into Lock In and retry.");
   await set({
     handle: info.payload.handle,
@@ -287,6 +370,7 @@ async function pair() {
     message:
       "Connected. Open your university portal pages and select Sync now.",
   });
+  markVerification({ handle: info.payload.handle, device }, "verified");
   await ensureAlarm(optedIn(state));
   await refreshTheme(tab).catch(() => {});
   return await get();
@@ -314,7 +398,7 @@ async function readTab(tab, source, expandMenu = false, semesterStart = "") {
               })
             : [],
         ),
-      expandMenu && source === "Avenue" ? 20000 : 6000,
+      expandMenu ? (source === "Avenue" ? 20000 : 12000) : 6000,
     );
     const usable = results.map((r) => r.result).filter(Boolean);
     const page = usable.find(
@@ -1008,7 +1092,7 @@ async function sync(manual) {
     };
     if ((!cfg.courses?.length && !cfg.discover) || !cfg.start || !cfg.finish)
       throw Error("Configure your semester in Lock In.");
-    if (cfg.protocol !== 2 || !cfg.semesterId)
+    if (cfg.protocol !== COMPANION_PROTOCOL || !cfg.semesterId)
       throw Error("Update Lock In to use Companion protocol 2.");
     const scope = saved.handle + ":" + saved.device + ":" + cfg.semesterId;
     if (saved.scope !== scope) {
@@ -1062,7 +1146,7 @@ async function sync(manual) {
           "sync",
           {
             device: saved.device,
-            protocol: 2,
+            protocol: COMPANION_PROTOCOL,
             batch,
             scanToken: cfg.scanToken,
           },
@@ -1072,6 +1156,7 @@ async function sync(manual) {
           await clearPairing(
             "Pairing revoked in Lock In. Connect again to resume.",
             saved,
+            "revoked",
           );
           throw Error("Pairing revoked");
         }
@@ -1409,7 +1494,7 @@ async function sync(manual) {
           readablePages: pages.filter((p) => p.status === "visible").length,
         };
         // Wrong-term pages do not become an authorization snapshot.
-        if (wrongTerm) {
+        if (wrongTerm || !following) {
           report.outcome = "unavailable";
           report.items = [];
           report.courses = [];
@@ -1488,7 +1573,7 @@ async function sync(manual) {
         // Authorization failure is not a portal failure; do not visit the next source.
         if (
           e instanceof Error &&
-          /Lock In unavailable|paired Lock In account|Pairing revoked/.test(
+          /Lock In unavailable|paired Lock In account|Pairing revoked|Update Lock In Companion|Pairing changed/.test(
             e.message,
           )
         ) {
@@ -1578,6 +1663,7 @@ chrome.runtime.onMessage.addListener((msg, sender, reply) => {
   (async () => {
     switch (msg.type) {
       case "state": {
+        if (msg.verify) await verifyPopup(msg.verify === "force");
         const state = await get();
         if (
           !running &&
@@ -1652,11 +1738,11 @@ chrome.runtime.onMessage.addListener((msg, sender, reply) => {
         throw Error("Unknown action");
     }
   })()
-    .then((value) => reply({ ok: true, ...value }))
+    .then(async () => reply({ ok: true, ...(await popupState()) }))
     .catch(async (e) => {
       const message = e instanceof Error ? e.message : "Sync failed.";
       await set({ message });
-      reply({ ok: false, ...(await get()) });
+      reply({ ok: false, ...(await popupState()) });
     });
   return true;
 });
@@ -1671,9 +1757,11 @@ chrome.alarms.onAlarm.addListener((alarm) => {
 function restoreAlarm() {
   void get()
     .then(async (s) => {
-      await setToolbarTheme(s.handle ? themeName(s.theme) : "Sakura");
+      await setToolbarTheme("Sakura");
       await recoverTemporary();
-      await ensureAlarm(false);
+      // Recovery is an alarm, not authorization to visit portals.
+      // Keep it even if startup is offline or the website session expired.
+      await ensureAlarm(!!s.handle && !!s.device && optedIn(s));
       if (s.handle && s.device && optedIn(s)) {
         const connection = await siteTab("sync");
         try {

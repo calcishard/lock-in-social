@@ -1,11 +1,13 @@
 import { allowAction } from "@/app/server/limits";
 import { boundedJson } from "@/app/server/request-json";
-import { find, peers, handlePattern, pairKey } from "@/app/server/circle";
+import { find, peers, handlePattern } from "@/app/server/circle";
 import { readSocial, readSocialProfile } from "@/app/server/social-roster";
 import { identity, json, secret } from "@/app/server/store";
 import { getDb } from "@/db";
 import { edges, members } from "@/db/schema";
-import { and, eq, ne, or, inArray } from "drizzle-orm";
+import { and, eq, or, inArray } from "drizzle-orm";
+
+import { mutateFriend } from "@/app/server/social-mutations";
 
 export const dynamic = "force-dynamic";
 export async function GET(req: Request) {
@@ -85,18 +87,15 @@ export async function POST(req: Request) {
     .toLowerCase();
   if (!handlePattern.test(other) || other === self)
     return json({ message: "Enter a friend's username." }, 400);
-  const [a, b] = [self, other].sort(),
-    pair = pairKey(a, b),
-    which = eq(edges.pair, pair),
-    changed = Date.now();
-  let result;
+  const target = await find(other);
+  if (!target)
+    return json({ message: "Username not found. Check the spelling." }, 404);
   if (action === "request") {
     if (!(await allowAction(me.id, "friends", 20)))
       return json(
         { message: "Too many friend requests. Try again in a minute." },
         429,
       );
-    const target = await find(other);
     if (target?.id.startsWith("peer:")) {
       const demo = await secret("demo:" + me.id);
       const existing = await db
@@ -126,45 +125,14 @@ export async function POST(req: Request) {
     }
     if (!target || (await secret("privacy:" + target.id))?.requests === false)
       return json({ message: "Username not found. Check the spelling." }, 404);
-    result = await db
-      .insert(edges)
-      .values({ pair, a, b, changed, state: "pending", sender: self })
-      .onConflictDoNothing()
-      .returning();
-  } else if (action === "accept") {
-    result = await db
-      .update(edges)
-      .set({ state: "accepted", changed })
-      .where(and(which, eq(edges.state, "pending"), eq(edges.sender, other)))
-      .returning();
-  } else if (action === "block") {
-    result = await db
-      .update(edges)
-      .set({ state: "blocked", sender: self, changed })
-      .where(and(which, ne(edges.state, "blocked")))
-      .returning();
-  } else if (["unblock", "remove", "decline", "cancel"].includes(action)) {
-    result = await db
-      .delete(edges)
-      .where(
-        and(
-          which,
-          eq(
-            edges.state,
-            action === "unblock"
-              ? "blocked"
-              : action === "remove"
-                ? "accepted"
-                : "pending",
-          ),
-          action === "remove"
-            ? undefined
-            : eq(edges.sender, action === "decline" ? other : self),
-        ),
-      )
-      .returning();
-  } else return json(null, 400);
-  return result.length
+  } else if (
+    !["accept", "block", "unblock", "remove", "decline", "cancel"].includes(
+      action,
+    )
+  )
+    return json(null, 400);
+  const result = await mutateFriend(me, target, action, Date.now());
+  return result.changes
     ? json({ ok: true })
     : json(
         { message: "That action isn't available. Check the updated list." },

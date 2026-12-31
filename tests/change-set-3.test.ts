@@ -399,3 +399,66 @@ test("13 a permanently disabled Load More reports incomplete coverage", async ()
     close();
   }
 });
+
+test("14 expanded Sample Tests with empty or hidden resources reports incomplete coverage", async () => {
+  const { doc, close } = dom(
+    "childsmath.html",
+    "https://www.childsmath.ca/childsa/forms/1zStuff/announce.php?comp=dates",
+  );
+  try {
+    doc
+      .querySelector("aside")!
+      .insertAdjacentHTML(
+        "beforeend",
+        '<button aria-expanded="false" aria-controls="samples">Sample Tests</button><div id="samples"><a hidden href="?get_content=42">Sample exam</a></div>',
+      );
+    const control = doc.querySelector("button")!;
+    control.onclick = () => control.setAttribute("aria-expanded", "true");
+    const failed = await collectVisible("ChildsMath", true);
+    assert.ok(failed.coverageReasons?.some((r) => /sample group/.test(r)));
+    assert.ok(
+      !failed.materials?.some((m) => m.href.includes("get_content=42")),
+    );
+    setTimeout(() => {
+      doc.querySelector("#samples a")!.removeAttribute("hidden");
+    }, 180);
+    const recovered = await collectVisible("ChildsMath", true);
+    assert.ok(
+      recovered.materials?.some((m) => m.href.includes("get_content=42")),
+    );
+    assert.ok(!recovered.coverageReasons?.some((r) => /sample group/.test(r)));
+  } finally {
+    close();
+  }
+});
+
+test("14 controlled lecture notes group verifies actual safe resource links, not expansion alone", async () => {
+  const { doc, close } = dom(
+    "childsmath.html",
+    "https://www.childsmath.ca/childsa/forms/1zStuff/announce.php?comp=dates",
+  );
+  try {
+    doc
+      .querySelector("aside")!
+      .insertAdjacentHTML(
+        "beforeend",
+        '<button aria-expanded="false" aria-controls="notes">Lecture Notes</button><div id="notes" hidden></div>',
+      );
+    const control = doc.querySelector("button")!;
+    control.onclick = () => {
+      control.setAttribute("aria-expanded", "true");
+      doc.getElementById("notes")!.hidden = false;
+      setTimeout(() => {
+        doc.getElementById("notes")!.innerHTML =
+          '<a href="?get_content=85">Week 1 notes</a><a href="../attempt.php?id=2">Start attempt</a>';
+      }, 180);
+    };
+    const fresh = await collectVisible("ChildsMath", true);
+    assert.ok(fresh.materials?.some((m) => m.title === "Week 1 notes"));
+    assert.ok(!fresh.coverageReasons?.some((r) => /group resources/.test(r)));
+    assert.ok(!fresh.materials?.some((m) => m.href.includes("attempt")));
+    assert.ok(fresh.navigation?.every((n) => !n.href.includes("get_content")));
+  } finally {
+    close();
+  }
+});

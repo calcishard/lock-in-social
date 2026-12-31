@@ -13,6 +13,7 @@ export function SettingsForm({
   data,
   save,
   state,
+  revision,
   initialSetup = false,
   roomActive = false,
   timerActive = false,
@@ -21,6 +22,7 @@ export function SettingsForm({
   data: Data;
   save: (v: Data) => void;
   state: SaveState;
+  revision?: number;
   initialSetup?: boolean;
   roomActive?: boolean;
   timerActive?: boolean;
@@ -423,7 +425,14 @@ export function SettingsForm({
             <button
               type="button"
               className="ghost dangerLink"
-              disabled={resetting || roomActive || timerActive}
+              disabled={
+                resetting ||
+                state !== "ready" ||
+                !data.semesterId ||
+                !revision ||
+                roomActive ||
+                timerActive
+              }
               onClick={async (e) => {
                 const form = e.currentTarget.form;
                 if (
@@ -439,6 +448,8 @@ export function SettingsForm({
                   await post("semester", {
                     action: "reset",
                     confirm: "RESET",
+                    semesterId: data.semesterId,
+                    revision,
                     portalTerm: portalTerm || defaultPortalTerm(start),
                     term: String(f.get("term") || "").trim(),
                     school: String(f.get("school") || ""),

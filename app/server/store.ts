@@ -150,6 +150,24 @@ export async function loadPlanner(id: string) {
 
 type Snapshot = Awaited<ReturnType<typeof load>>;
 
+export type ResetScope = { semesterId: string; revision: number };
+export function resetSemester(
+  previous: Snapshot,
+  data: Data,
+  expected: ResetScope,
+) {
+  if (
+    !expected.semesterId ||
+    expected.semesterId !== previous.data.semesterId ||
+    expected.revision !== previous.revision
+  )
+    return Promise.resolve(undefined);
+  return write(previous, data, undefined, {
+    solo: undefined,
+    newCourseIds: true,
+  });
+}
+
 // The trusted snapshot supplies the owner, revision and protected values.
 // The conditional UPDATE below is the concurrency guard, even across workers.
 export async function write(
@@ -253,6 +271,10 @@ export async function write(
   const guards = ["NOT EXISTS(SELECT 1 FROM account_deletions WHERE owner=?)"];
   const args: (string | number)[] = [id];
   if (reset) {
+    guards.push(
+      "EXISTS(SELECT 1 FROM semester WHERE owner=? AND json_extract(payload,'$.semesterId')=?)",
+    );
+    args.push(id, previous.data.semesterId || "");
     guards.push(
       "NOT EXISTS(SELECT 1 FROM table_sessions t JOIN members m ON m.handle=t.handle WHERE m.id=?)",
     );

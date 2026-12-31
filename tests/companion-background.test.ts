@@ -410,6 +410,8 @@ test("paired browser automatically checks new portal work with all tabs closed",
                   payload: {
                     handle: "synthetic",
                     protocol: 2,
+                    contract: "2.1",
+                    origin: S,
                     scanToken: "fixture-token",
                     semesterId: read().semesterId,
                     syncConfigVersion: read().syncConfigVersion,
@@ -422,7 +424,15 @@ test("paired browser automatically checks new portal work with all tabs closed",
                 },
               },
             ];
-          if (action === "pair") return [{ result: { ok: true } }];
+          if (action === "pair")
+            return [
+              {
+                result: {
+                  ok: true,
+                  payload: { protocol: 2, contract: "2.1", origin: S },
+                },
+              },
+            ];
           assert.equal(action, "sync");
           if (
             rejectStorage &&
@@ -527,10 +537,10 @@ test("paired browser automatically checks new portal work with all tabs closed",
     assert.match(toolbarIcon, /Violet\/icon-32.png$/);
     themeAuthorized = false;
     profileTheme = "Honey";
-    assert.equal((await message("theme")).theme, "Violet");
+    assert.equal((await message("theme")).theme, undefined);
     themeAuthorized = true;
     tabs.clear(); // user closes planner and all portal tabs, leaving Chrome running
-    assert.equal((await message("theme")).theme, "Violet");
+    assert.equal((await message("theme")).theme, undefined);
     assert.equal(tabs.size, 0);
     storage.scope = "synthetic:" + storage.device + ":" + initial.semesterId;
     storage.configVersion = initial.syncConfigVersion;

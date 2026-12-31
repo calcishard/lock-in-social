@@ -227,3 +227,87 @@ test("partial rescans retain unseen first-import items and replace observed chan
     "2027-01-23",
   );
 });
+
+test("02 a later source can restore a globally excluded course without hollow approval", () => {
+  const staged = stageCompanion(setup(), [avenue, mosaic]).data;
+  const first = approveCompanion(
+    staged,
+    staged.companionDraft!.id,
+    ["COMPSCI 1DM3"],
+    [],
+    ["Avenue"],
+  ).data;
+  assert.ok(first.blockedCourses?.includes("COMPSCI 1DM3"));
+  const restored = approveCompanion(
+    first,
+    first.companionDraft!.id,
+    [],
+    [],
+    ["Mosaic"],
+  ).data;
+  assert.ok(restored.courses.includes("COMPSCI 1DM3"));
+  assert.ok(restored.items.some((i) => i.title === "Lecture C01"));
+  assert.ok(!restored.blockedCourses?.includes("COMPSCI 1DM3"));
+  assert.ok(
+    restored.companionSources?.Mosaic?.approvedCourses.includes("COMPSCI 1DM3"),
+  );
+  assert.ok(
+    !restored.companionSources?.Avenue?.approvedCourses.includes(
+      "COMPSCI 1DM3",
+    ),
+  );
+});
+
+test("02 rescan retains an unselected source preview after another source excludes its course", () => {
+  const original = stageCompanion(setup(), [avenue, mosaic]).data;
+  const first = approveCompanion(
+    original,
+    original.companionDraft!.id,
+    ["COMPSCI 1DM3"],
+    [],
+    ["Avenue"],
+  ).data;
+  const next = stageCompanion(first, [
+    { source: "Mosaic", outcome: "partial", courses: [], items: [] },
+  ]).data;
+  assert.ok(
+    next
+      .companionDraft!.reports.find((r) => r.source === "Mosaic")
+      ?.items.some((i) => i.course === "COMPSCI 1DM3"),
+  );
+  const restored = approveCompanion(
+    next,
+    next.companionDraft!.id,
+    [],
+    [],
+    ["Mosaic"],
+  ).data;
+  assert.ok(restored.courses.includes("COMPSCI 1DM3"));
+  assert.ok(restored.items.some((i) => i.title === "Lecture C01"));
+});
+
+test("02 explicitly selected archived course fails instead of recording a hollow approval", () => {
+  const original = stageCompanion(setup(), [avenue, mosaic]).data;
+  const first = approveCompanion(
+    original,
+    original.companionDraft!.id,
+    [],
+    [],
+    ["Avenue"],
+  ).data;
+  const archived = {
+    ...first,
+    archivedCourses: [first.courses.indexOf("COMPSCI 1DM3")],
+  };
+  assert.throws(
+    () =>
+      approveCompanion(
+        archived,
+        archived.companionDraft!.id,
+        [],
+        [],
+        ["Mosaic"],
+      ),
+    /archived/i,
+  );
+});

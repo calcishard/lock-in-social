@@ -68,6 +68,12 @@ test("01 package validates exact permissions, origin and extracted ZIP", async (
       createHash("sha256").update(archive).digest("hex"),
     );
     assert.equal(meta.origin, origin);
+    assert.equal(meta.contract, "2.1");
+    const contractFile = join(dir, "extension/release-contract.js");
+    const contractCode = await readFile(contractFile, "utf8");
+    await writeFile(contractFile, contractCode.replace("2.1", "99.0"));
+    assert.notEqual(run(origin).status, 0);
+    await writeFile(contractFile, contractCode);
     const config = await readFile(
       join(dir, "extension/site-config.js"),
       "utf8",
@@ -85,5 +91,94 @@ test("01 package validates exact permissions, origin and extracted ZIP", async (
     assert.notEqual(run(origin).status, 0);
   } finally {
     await rm(dir, { recursive: true, force: true });
+  }
+});
+
+test("01/17 paired contract must match the deployed origin and the required scan token is documented", async () => {
+  const { companionRelease, compatibleCompanion } = await import(
+    "@/app/server/companion-release"
+  );
+  const origin = "https://lock-in-social.vercel.app";
+  const claim = companionRelease(origin)!;
+  assert.deepEqual(companionRelease(origin + "/"), claim);
+  assert.equal(companionRelease(origin + "/wrong"), null);
+  assert.equal(
+    compatibleCompanion(origin + "/api/companion", claim, origin),
+    true,
+  );
+  assert.equal(
+    compatibleCompanion(
+      origin + "/api/companion",
+      { ...claim, contract: "2.0" },
+      origin,
+    ),
+    false,
+  );
+  assert.equal(
+    compatibleCompanion(
+      origin + "/api/companion",
+      { ...claim, origin: "https://wrong.test" },
+      origin,
+    ),
+    false,
+  );
+  assert.equal(
+    compatibleCompanion("https://wrong.test/api/companion", claim, origin),
+    false,
+  );
+  assert.equal(
+    compatibleCompanion(origin + "/api/companion", {}, origin),
+    false,
+  );
+  const doc = await readFile("docs/companion-contract.md", "utf8");
+  assert.match(doc, /Companion 0\.3\.0/);
+  assert.match(doc, /"scanToken"/);
+  assert.match(doc, /"contract": "2\.1"/);
+});
+
+test("01/17 bridge carries the same origin and contract on paired config and scan uploads", async () => {
+  const { siteRequest } = await import("../extension/site-bridge.js");
+  const { COMPANION_CONTRACT, COMPANION_PROTOCOL } = await import(
+    "../extension/release-contract.js"
+  );
+  const old = globalThis.fetch;
+  const requests: { path: string; options?: RequestInit }[] = [];
+  globalThis.fetch = async (path, options) => {
+    requests.push({ path: String(path), options });
+    return Response.json({ ok: true });
+  };
+  try {
+    const claim = {
+      contract: COMPANION_CONTRACT,
+      origin: "https://lock-in-social.vercel.app",
+    };
+    await siteRequest(
+      "get",
+      { ...claim, device: "fixture", authorize: true },
+      "fixture",
+    );
+    await siteRequest(
+      "sync",
+      {
+        ...claim,
+        protocol: COMPANION_PROTOCOL,
+        device: "fixture",
+        scanToken: "token",
+        batch: {},
+      },
+      "fixture",
+    );
+    const params = new URL(requests[0].path, claim.origin).searchParams;
+    assert.equal(params.get("contract"), claim.contract);
+    assert.equal(params.get("origin"), claim.origin);
+    assert.equal(params.get("authorize"), "1");
+    const upload = JSON.parse(String(requests[1].options?.body));
+    assert.equal(upload.contract, claim.contract);
+    assert.equal(upload.origin, claim.origin);
+    assert.equal(upload.scanToken, "token");
+    assert.equal(upload.protocol, 2);
+    assert.equal(requests[1].options?.credentials, "same-origin");
+  } finally {
+    globalThis.fetch = old;
   }
 });

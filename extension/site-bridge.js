@@ -6,15 +6,17 @@ export async function siteRequest(action, body, handle) {
   try {
     const appearance = action === "appearance";
     const read = action === "get" || appearance;
+    const params = new URLSearchParams();
+    if (action === "get") {
+      if (body?.device) params.set("device", body.device);
+      if (body?.authorize) params.set("authorize", "1");
+      if (body?.contract) params.set("contract", body.contract);
+      if (body?.origin) params.set("origin", body.origin);
+    }
     const response = await fetch(
       appearance
         ? "/api/appearance"
-        : "/api/companion" +
-            (action === "get" && body?.device
-              ? "?device=" +
-                encodeURIComponent(body.device) +
-                (body.authorize ? "&authorize=1" : "")
-              : ""),
+        : "/api/companion" + (params.size ? "?" + params : ""),
       {
         method: read ? "GET" : "POST",
         credentials: "same-origin",

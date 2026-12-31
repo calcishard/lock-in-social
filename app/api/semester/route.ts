@@ -11,6 +11,7 @@ import {
   loadPlanner,
   owner,
   readRevision,
+  resetSemester,
   write,
 } from "@/app/server/store";
 import { medals } from "@/app/social/achievements";
@@ -134,8 +135,19 @@ export async function POST(req: Request) {
     finish?: string;
     zone?: string;
     school?: string;
+    semesterId?: string;
+    revision?: number;
   } | null;
-  if (!body || body.action !== "reset" || body.confirm !== "RESET")
+  if (
+    !body ||
+    body.action !== "reset" ||
+    body.confirm !== "RESET" ||
+    typeof body.semesterId !== "string" ||
+    !body.semesterId ||
+    typeof body.revision !== "number" ||
+    !Number.isSafeInteger(body.revision) ||
+    body.revision < 1
+  )
     return json(null, 400);
   const old = await load(id);
   if (old.data.solo)
@@ -156,9 +168,9 @@ export async function POST(req: Request) {
       { message: "Choose valid semester dates and a term name." },
       400,
     );
-  const result = await write(old, next, undefined, {
-    solo: undefined,
-    newCourseIds: true,
+  const result = await resetSemester(old, next, {
+    semesterId: body.semesterId,
+    revision: body.revision,
   });
   return result
     ? json({ revision: result.revision })

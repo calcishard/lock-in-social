@@ -41,23 +41,29 @@ export async function keys(id: string) {
       subject: process.env.LOCK_IN_ORIGIN,
     };
     await query(
-      "INSERT INTO private_state(id,value) VALUES(?,?) ON CONFLICT(id) DO NOTHING",
+      "INSERT INTO private_state(id,value) SELECT ?,? WHERE EXISTS(SELECT 1 FROM members WHERE id=?) AND NOT EXISTS(SELECT 1 FROM account_deletions WHERE owner=?) ON CONFLICT(id) DO NOTHING",
       k,
       JSON.stringify(pair),
+      id,
+      id,
     ).run();
     pair = await secret(k);
   }
+  if (!pair) throw Error("Account unavailable.");
   return pair;
 }
 
 export async function registerPush(id: string, sub: Subscription) {
   if (!allowedEndpoint(sub.endpoint)) throw Error("Unsupported push endpoint.");
-  await batch([
+  const token = crypto.randomUUID();
+  const result = await batch([
     query(
-      "INSERT INTO push_registrations(endpoint,owner,subscription) SELECT ?,?,? WHERE NOT EXISTS(SELECT 1 FROM account_deletions WHERE owner=?) ON CONFLICT(endpoint) DO UPDATE SET owner=excluded.owner,subscription=excluded.subscription",
+      "INSERT INTO push_registrations(endpoint,owner,subscription,cleanup_token) SELECT ?,?,?,? WHERE EXISTS(SELECT 1 FROM members WHERE id=?) AND NOT EXISTS(SELECT 1 FROM account_deletions WHERE owner=?) ON CONFLICT(endpoint) DO UPDATE SET owner=excluded.owner,subscription=excluded.subscription,cleanup_token=excluded.cleanup_token",
       sub.endpoint,
       id,
       JSON.stringify(sub),
+      token,
+      id,
       id,
     ),
     query(
@@ -66,6 +72,7 @@ export async function registerPush(id: string, sub: Subscription) {
       id,
     ),
   ]);
+  return result[0].rowsAffected ? token : null;
 }
 export async function pushRegistered(id: string, endpoint: string) {
   return !!(await query(
@@ -90,26 +97,48 @@ export async function pushCount(id: string) {
     ).first("n"),
   );
 }
-export async function registeredHash(id: string, hash: string) {
+const endpointHash = async (endpoint: string) =>
+  Buffer.from(
+    await crypto.subtle.digest("SHA-256", new TextEncoder().encode(endpoint)),
+  ).toString("hex");
+export async function registrationStatus(id: string, hash: string) {
   const { results } = await query(
-    "SELECT endpoint FROM push_registrations WHERE owner=?",
+    "SELECT endpoint,cleanup_token FROM push_registrations WHERE owner=?",
     id,
-  ).all<{ endpoint: string }>();
+  ).all<{ endpoint: string; cleanup_token: string | null }>();
   for (const row of results) {
-    const bytes = await crypto.subtle.digest(
-      "SHA-256",
-      new TextEncoder().encode(row.endpoint),
-    );
-    if (Buffer.from(bytes).toString("hex") === hash) return true;
+    if ((await endpointHash(row.endpoint)) !== hash) continue;
+    if (row.cleanup_token)
+      return { registered: true, cleanupToken: row.cleanup_token };
+    // Lazily give legacy registrations a revocation capability, scoped to
+    // this exact registration. A later re-registration rotates the token.
+    const { results: updated } = await query(
+      "UPDATE push_registrations SET cleanup_token=coalesce(cleanup_token,?) WHERE owner=? AND endpoint=? AND NOT EXISTS(SELECT 1 FROM account_deletions WHERE owner=?) RETURNING cleanup_token",
+      crypto.randomUUID(),
+      id,
+      row.endpoint,
+      id,
+    ).all<{ cleanup_token: string }>();
+    if (updated[0])
+      return { registered: true, cleanupToken: updated[0].cleanup_token };
   }
-  return false;
+  return { registered: false };
+}
+export async function registeredHash(id: string, hash: string) {
+  return (await registrationStatus(id, hash)).registered;
+}
+export const revokePushToken = (token: string) =>
+  query("DELETE FROM push_registrations WHERE cleanup_token=?", token).run();
+export async function removePushHash(id: string, hash: string) {
+  const status = await registrationStatus(id, hash);
+  if (status.cleanupToken) await revokePushToken(status.cleanupToken);
 }
 
 export async function send(id: string, msg: string) {
   const { results } = await query(
-    "SELECT subscription FROM push_registrations WHERE owner=? LIMIT 10",
+    "SELECT subscription,cleanup_token FROM push_registrations WHERE owner=? LIMIT 10",
     id,
-  ).all<{ subscription: string }>();
+  ).all<{ subscription: string; cleanup_token: string | null }>();
   if (!results.length) return 0;
   const pair = await keys(id);
   const sent = await Promise.allSettled(
@@ -135,10 +164,11 @@ export async function send(id: string, msg: string) {
       } as RequestInit);
       if (res.status === 404 || res.status === 410)
         await query(
-          "DELETE FROM push_registrations WHERE owner=? AND endpoint=? AND subscription=?",
+          "DELETE FROM push_registrations WHERE owner=? AND endpoint=? AND subscription=? AND coalesce(cleanup_token,'')=?",
           id,
           s.endpoint,
           row.subscription,
+          row.cleanup_token || "",
         ).run();
       return res.ok;
     }),

@@ -57,7 +57,7 @@ export async function deleteAccount(
         owner,
       ),
       query(
-        `UPDATE study_groups SET host=(SELECT handle FROM group_seats s WHERE s.team=study_groups.id AND status='joined' ORDER BY changed,handle LIMIT 1) WHERE host=? AND EXISTS(SELECT 1 FROM group_seats s WHERE s.team=study_groups.id AND status='joined') AND ${guard}`,
+        `UPDATE study_groups SET host=(SELECT s.handle FROM group_seats s JOIN members m ON m.handle=s.handle WHERE s.team=study_groups.id AND status='joined' AND NOT EXISTS(SELECT 1 FROM account_deletions d WHERE d.owner=m.id) ORDER BY changed,s.handle LIMIT 1) WHERE host=? AND EXISTS(SELECT 1 FROM group_seats s JOIN members m ON m.handle=s.handle WHERE s.team=study_groups.id AND status='joined' AND NOT EXISTS(SELECT 1 FROM account_deletions d WHERE d.owner=m.id)) AND ${guard}`,
         handle,
         owner,
       ),

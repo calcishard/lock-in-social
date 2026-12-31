@@ -11,6 +11,11 @@ import { resolve, join } from "node:path";
 import { tmpdir } from "node:os";
 import { spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
+import { pathToFileURL } from "node:url";
+import {
+  COMPANION_PROTOCOL,
+  COMPANION_CONTRACT,
+} from "../extension/release-contract.js";
 
 const placeholder = "https://lock-in.example.invalid";
 const input = process.argv[2] || process.env.LOCK_IN_ORIGIN;
@@ -109,6 +114,14 @@ try {
   async function verify(dir) {
     const read = (name) => readFile(join(dir, name), "utf8");
     validateManifest(JSON.parse(await read("manifest.json")), origin);
+    const contract = await import(
+      pathToFileURL(join(dir, "release-contract.js")).href
+    );
+    if (
+      contract.COMPANION_PROTOCOL !== COMPANION_PROTOCOL ||
+      contract.COMPANION_CONTRACT !== COMPANION_CONTRACT
+    )
+      throw Error("Package contract does not match website build contract.");
     if (
       !(await read("site-config.js")).includes(
         "export const SITE = " + JSON.stringify(origin) + ";",
@@ -165,7 +178,8 @@ try {
   const metadata = {
     websiteVersion: packageInfo.version,
     extensionVersion: sourceManifest.version,
-    protocol: 2,
+    protocol: COMPANION_PROTOCOL,
+    contract: COMPANION_CONTRACT,
     origin,
     testOrigin: new URL(origin).hostname.endsWith(".test"),
     sha256: sha(bytes),

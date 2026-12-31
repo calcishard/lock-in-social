@@ -1,6 +1,8 @@
 import {
   api,
   accountPushStatus,
+  retryPushCleanup,
+  rememberPushRegistration,
   clearBrowserPush,
   deviceKey,
   localPins,
@@ -66,6 +68,10 @@ export function Privacy({
       await navigator.serviceWorker.ready;
       if (enabled) await clearBrowserPush(true);
       else {
+        if (!(await retryPushCleanup()))
+          throw Error(
+            "Previous notification cleanup is still pending. Try again when online.",
+          );
         const existing = await reg.pushManager.getSubscription();
         if (existing && !(await accountPushStatus(existing)))
           await existing.unsubscribe();
@@ -78,7 +84,11 @@ export function Privacy({
             userVisibleOnly: true,
             applicationServerKey: key,
           }));
-        await post("push", { sub, remove: false });
+        const { cleanupToken } = await post<{ cleanupToken: string }>("push", {
+          sub,
+          remove: false,
+        });
+        await rememberPushRegistration(sub, cleanupToken);
       }
       on(!enabled);
       set(enabled ? "Notifications off." : "Medal notifications enabled.");

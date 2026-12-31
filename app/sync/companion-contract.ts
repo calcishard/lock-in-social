@@ -3,7 +3,7 @@ import type { Report, Receipt, Source, Outcome } from "./companion";
 import type { CourseRecord } from "./imports";
 import { courseKey } from "./exclusions";
 
-export const protocol = 2;
+export { COMPANION_PROTOCOL as protocol } from "@/extension/release-contract";
 export const replayLedgerVersion = 1;
 export type Coverage = {
   complete: boolean;
@@ -84,7 +84,11 @@ export function initializeContract(data: Data): Data & Scope {
       companionDraft:
         draft?.term === data.semesterId &&
         draft.configVersion === data.syncConfigVersion
-          ? { ...draft, id: crypto.randomUUID(), configVersion: syncConfigVersion }
+          ? {
+              ...draft,
+              id: crypto.randomUUID(),
+              configVersion: syncConfigVersion,
+            }
           : draft,
     };
   }

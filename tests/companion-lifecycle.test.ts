@@ -23,7 +23,13 @@ test("12 pairing requires consent; revoked device stops before portals and clear
     status = 200,
     visits = 0,
     revokeOnVisit = false;
-  type Reply = { running?: boolean; ok?: boolean };
+  type Reply = {
+    running?: boolean;
+    ok?: boolean;
+    handle?: string;
+    results?: unknown;
+    pairingStatus?: string;
+  };
   type Events = {
     message: (
       value: { type: string } & Record<string, unknown>,
@@ -41,6 +47,8 @@ test("12 pairing requires consent; revoked device stops before portals and clear
   const cfg = {
     handle: "fixture",
     protocol: 2,
+    contract: "2.1",
+    origin: S,
     semesterId: "term",
     syncConfigVersion: 1,
     courses: ["CS 101"],
@@ -97,7 +105,8 @@ test("12 pairing requires consent; revoked device stops before portals and clear
         const [action] = args;
         if (action === "appearance")
           return [{ result: { ok: true, payload: { theme: "Sakura" } } }];
-        if (action === "pair") return [{ result: { ok: true, status: 200 } }];
+        if (action === "pair")
+          return [{ result: { ok: true, status: 200, payload: cfg } }];
         return [
           {
             result:
@@ -140,15 +149,40 @@ test("12 pairing requires consent; revoked device stops before portals and clear
     assert.equal(alarm, false, "pairing alone must not opt in");
     await msg("settings", { automatic: true, follow: true });
     assert.equal(alarm, true);
+    storage.results = [{ source: "Avenue", detail: "PRIVATE COURSE CODE" }];
     status = 0;
+    alarm = false; // Chrome may drop the alarm on restart.
+    events.startup();
+    for (let i = 0; i < 100 && !alarm; i++)
+      await new Promise((r) => setTimeout(r, 10));
+    assert.equal(alarm, true, "offline startup must retain a recovery alarm");
+    assert.equal(visits, 0);
     events.alarm({ name: "lock-in-companion" });
     await idle();
     assert.equal(storage.handle, "fixture", "offline must not erase pairing");
+    const offline = await msg("state", { verify: "force" });
+    assert.equal(offline.pairingStatus, "offline");
+    assert.equal(offline.handle, undefined);
+    assert.equal(offline.results, undefined);
     assert.equal(visits, 0);
     status = 401;
     events.alarm({ name: "lock-in-companion" });
     await idle();
     assert.equal(storage.handle, "fixture");
+    const signedOut = await msg("state", { verify: "force" });
+    assert.equal(signedOut.pairingStatus, "signed_out");
+    assert.equal(signedOut.handle, undefined);
+    assert.equal(signedOut.results, undefined);
+    assert.equal(visits, 0);
+    status = 200;
+    const verified = await msg("state", { verify: "force" });
+    assert.equal(verified.handle, "fixture");
+    assert.ok(verified.results);
+    status = 426;
+    assert.equal(
+      (await msg("state", { verify: "force" })).pairingStatus,
+      "incompatible",
+    );
     assert.equal(visits, 0);
     status = 403;
     events.alarm({ name: "lock-in-companion" });

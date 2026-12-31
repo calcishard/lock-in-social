@@ -6,11 +6,23 @@ const sources = ["Avenue", "Mosaic", "ChildsMath"];
 let busy = false;
 let lastRender = "";
 function render(state) {
+  const verified = state.pairingStatus === "verified";
+  const pairedLocally = state.pairedLocally === true;
+  // Defense in depth: a stale or pre-upgrade worker response is not proof.
+  if (!verified)
+    state = {
+      pairedLocally,
+      pairingStatus: state.pairingStatus || "unverified",
+      automatic: state.automatic,
+      follow: state.follow,
+      enabledSources: state.enabledSources,
+      running: state.running,
+    };
   // Polling should not reset an expanded receipt or move keyboard focus.
   const signature = JSON.stringify(state);
   if (signature === lastRender) return;
   lastRender = signature;
-  const paired = !!state.handle;
+  const paired = verified && !!state.handle;
   const theme = themeName(paired ? state.theme : undefined);
   if (document.documentElement.dataset.theme !== theme) {
     document.documentElement.dataset.theme = theme;
@@ -18,17 +30,29 @@ function render(state) {
   }
   $("account").textContent = paired
     ? "Paired with @" + state.handle
-    : "Not connected";
-  $("connect").hidden = paired;
-  $("sync").hidden = !paired;
+    : pairedLocally
+      ? "Pairing not verified"
+      : "Not connected";
+  $("connect").hidden = pairedLocally;
+  $("sync").hidden = !pairedLocally;
   $("options").hidden = false;
-  $("disconnect").hidden = !paired;
+  $("disconnect").hidden = !pairedLocally;
   $("automatic").checked = !!state.automatic;
   $("follow").checked = state.follow !== false;
   $("message").textContent =
     (!/^Connection test complete\./.test(state.message || "") &&
       state.message) ||
-    (paired ? "Ready to sync." : "Connect your planner to begin.");
+    (paired
+      ? "Ready to sync."
+      : {
+          revoked: "Pairing revoked. Connect again to resume.",
+          signed_out: "Sign into the paired Lock In account.",
+          offline:
+            "Lock In unavailable. Pairing retained; retry when connected.",
+          incompatible: "Update the extension and verify the website origin.",
+          unverified: "Verifying the current Lock In session…",
+          disconnected: "Connect your planner to begin.",
+        }[state.pairingStatus] || "Connect your planner to begin.");
   $("review").hidden =
     !paired ||
     !state.results?.some(
@@ -106,6 +130,7 @@ async function send(msg) {
     lastRender = "";
     render(state);
   } catch {
+    render({ pairingStatus: "unverified" });
     $("message").textContent =
       "Could not contact the extension. Reopen the popup.";
     $("sync").disabled = false;
@@ -124,7 +149,7 @@ for (const id of ["automatic", "follow"])
       automatic: $("automatic").checked,
       follow: $("follow").checked,
     });
-void send({ type: "state" });
+void send({ type: "state", verify: "force" });
 // Refresh from saved profile on open; the state poll picks up the cache.
 const refreshTheme = () =>
   chrome.runtime.sendMessage({ type: "theme" }).catch(() => {});
@@ -133,7 +158,9 @@ setInterval(refreshTheme, 30_000);
 setInterval(async () => {
   if (!busy) {
     try {
-      render(await chrome.runtime.sendMessage({ type: "state" }));
-    } catch {}
+      render(await chrome.runtime.sendMessage({ type: "state", verify: true }));
+    } catch {
+      render({ pairingStatus: "unverified" });
+    }
   }
 }, 1000);

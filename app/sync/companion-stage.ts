@@ -150,12 +150,18 @@ export function stageCompanion(data: Data, reports: Report[]) {
         if (
           data.blockedItems?.includes(reviewKey(row)) ||
           data.blockedItems?.includes(legacyItemKey(row.course, row)) ||
-          excludedCourse(data, row.course) ||
-          data.excluded?.includes(data.courses.indexOf(row.course))
+          data.archivedCourses?.includes(data.courses.indexOf(row.course))
         )
           continue;
         rows.set(JSON.stringify([reviewKey(row), observationKey(row)]), row);
       }
+      // A previously staged, unselected source may still offer a course
+      // excluded by another source. Retain that preview (not a new import);
+      // only explicit approval can remove the global exclusion.
+      const earlierCourses = new Set([
+        ...(old?.courses || []),
+        ...(old?.items || []).map((i) => i.course),
+      ]);
       const courses = [
         ...new Set(
           [...(r.courses || []), ...(old?.courses || []), ...rows.values()].map(
@@ -164,9 +170,11 @@ export function stageCompanion(data: Data, reports: Report[]) {
         ),
       ].filter(
         (c) =>
-          !excludedCourse(data, c) &&
-          candidate.courses.includes(c) &&
-          !data.excluded?.includes(data.courses.indexOf(c)),
+          !data.archivedCourses?.includes(data.courses.indexOf(c)) &&
+          (earlierCourses.has(c) ||
+            (!excludedCourse(data, c) &&
+              candidate.courses.includes(c) &&
+              !data.excluded?.includes(data.courses.indexOf(c)))),
       );
       staged.set(r.source, { ...r, items: [...rows.values()], courses });
       receipts.push({

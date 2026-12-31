@@ -143,3 +143,59 @@ test("incomplete and empty scans are not green success states", () => {
     "warn",
   );
 });
+
+test("12 popup redacts prior-account state until a current matching handshake", async () => {
+  const { publicPopupState, releaseMatches } = await import(
+    "../extension/pairing-status.js"
+  );
+  const saved = {
+    handle: "private-user",
+    device: "secret-device",
+    theme: "Violet",
+    results: [{ source: "Avenue", detail: "PRIVATE COURSE" }],
+    pendingBatches: { secret: "data" },
+    message: "PRIVATE COURSE",
+  };
+  const proof = {
+    handle: saved.handle,
+    device: saved.device,
+    status: "verified",
+    at: 100,
+  };
+  for (const status of [
+    "offline",
+    "signed_out",
+    "incompatible",
+    "unverified",
+  ]) {
+    const view = publicPopupState(saved, { ...proof, status }, false, 101);
+    assert.equal(view.pairingStatus, status);
+    assert.equal(view.handle, undefined);
+    assert.ok(!JSON.stringify(view).includes("PRIVATE"));
+    assert.ok(!JSON.stringify(view).includes("secret-device"));
+  }
+  assert.equal(publicPopupState(saved, proof, false, 16000).handle, undefined);
+  assert.equal(
+    publicPopupState(saved, { ...proof, device: "other" }, false, 101).handle,
+    undefined,
+  );
+  const ready = publicPopupState(saved, proof, false, 101);
+  assert.equal(ready.handle, saved.handle);
+  assert.equal(ready.results, saved.results);
+  assert.ok(!JSON.stringify(ready).includes("secret-device"));
+  assert.ok(!JSON.stringify(ready).includes("pendingBatches"));
+  assert.equal(
+    releaseMatches(
+      { protocol: 2, contract: "2.1", origin: "https://lock-in.test" },
+      "https://lock-in.test",
+    ),
+    true,
+  );
+  assert.equal(
+    releaseMatches(
+      { protocol: 2, contract: "2.0", origin: "https://lock-in.test" },
+      "https://lock-in.test",
+    ),
+    false,
+  );
+});

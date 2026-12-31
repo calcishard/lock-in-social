@@ -21,6 +21,10 @@ import {
   type Batch,
 } from "@/app/sync/companion-batches";
 import { excludedCourse } from "@/app/sync/exclusions";
+import {
+  companionRelease,
+  compatibleCompanion,
+} from "@/app/server/companion-release";
 
 export const dynamic = "force-dynamic";
 import {
@@ -36,6 +40,15 @@ const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const revoked = () =>
   json({ message: "Pairing revoked.", code: "PAIRING_REVOKED" }, 403);
 
+const upgrade = () =>
+  json(
+    {
+      code: "COMPANION_INCOMPATIBLE",
+      message: "Update Lock In Companion or verify the deployment origin.",
+    },
+    426,
+  );
+
 export async function GET(req: Request) {
   const me = await identity(req);
   if (!me) {
@@ -50,6 +63,15 @@ export async function GET(req: Request) {
   }
   const params = new URL(req.url).searchParams;
   const paired = params.get("device");
+  // A normal website status read is not an extension handshake.
+  if (
+    (paired || params.has("contract") || params.has("origin")) &&
+    !compatibleCompanion(req.url, {
+      contract: params.get("contract"),
+      origin: params.get("origin"),
+    })
+  )
+    return upgrade();
   if (paired && params.has("authorize")) {
     const scope = await query(
       "SELECT json_extract(payload,'$.semesterId') AS semesterId,json_extract(payload,'$.syncConfigVersion') AS syncConfigVersion FROM semester WHERE owner=?",
@@ -65,6 +87,7 @@ export async function GET(req: Request) {
         : revoked();
     return json({
       handle: me.handle,
+      ...companionRelease(),
       ...scope,
       scanToken: context.token,
       scanExpires: context.expires,
@@ -84,6 +107,7 @@ export async function GET(req: Request) {
       : revoked();
   return json({
     protocol,
+    ...companionRelease(),
     scanToken: context?.token,
     scanExpires: context?.expires,
     semesterId: config.data.semesterId,
@@ -149,6 +173,8 @@ export async function POST(req: Request) {
     scanToken?: string;
     reports?: Report[];
     protocol?: number;
+    contract?: string;
+    origin?: string;
     batch?: Batch;
     semesterId?: string;
     syncConfigVersion?: number;
@@ -223,9 +249,14 @@ export async function POST(req: Request) {
   }
   if (typeof body.device !== "string" || !uuid.test(body.device))
     return json(null, 400);
+  if (
+    ["pair", "sync"].includes(body.action || "") &&
+    !compatibleCompanion(req.url, body)
+  )
+    return upgrade();
   if (body.action === "pair") {
     return (await pairDevice(me.id, body.device))
-      ? json({ ok: true })
+      ? json({ ok: true, ...companionRelease() })
       : revoked();
   }
   if (body.action === "disconnect") {

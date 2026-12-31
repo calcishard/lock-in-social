@@ -19,6 +19,14 @@ export function transition(
   if (action === "resume" && !a.start) return { ...a, start: now };
   return a;
 }
+export function studyCourseEligible(data: Data, c: unknown): c is number {
+  return (
+    typeof c === "number" &&
+    Number.isInteger(c) &&
+    !!data.courses[c] &&
+    !data.archivedCourses?.includes(c)
+  );
+}
 export function validSolo(a: SoloSession, data: Data) {
   return (
     typeof a.id === "string" &&

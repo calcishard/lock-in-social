@@ -8,7 +8,12 @@ import {
   type Receipt,
   type Source,
 } from "./companion";
-import { excludedCourse, itemKey, legacyItemKey } from "./exclusions";
+import {
+  courseKey,
+  excludedCourse,
+  itemKey,
+  legacyItemKey,
+} from "./exclusions";
 import { sourceState } from "./companion-contract";
 import type { CourseRecord } from "./imports";
 
@@ -79,15 +84,33 @@ export function approveCompanion(
     seen.set(key, value);
   }
   const wanted = codes.filter((c) => !excluded.has(c));
+  const wantedKeys = new Set(wanted.map(courseKey));
+  const omittedKeys = new Set([...excluded].map(courseKey));
+  if (
+    wanted.some((c) =>
+      data.archivedCourses?.some(
+        (i) => courseKey(data.courses[i]) === courseKey(c),
+      ),
+    )
+  )
+    throw Error("Archived courses cannot be restored through synchronization.");
   if (new Set([...data.courses, ...wanted]).size > 16)
     throw Error("Select at most 16 active courses.");
   const pending = draft.reports.filter(
     (r) => !selected.includes(r.source) && r.outcome === "partial",
   );
   const states = { ...data.companionSources };
+  // A global exclusion must also revoke earlier per-source approvals.
+  for (const source of Object.keys(states) as Source[])
+    states[source] = {
+      ...states[source]!,
+      approvedCourses: states[source]!.approvedCourses.filter(
+        (c) => !omittedKeys.has(courseKey(c)),
+      ),
+    };
   const now = new Date().toISOString();
   for (const r of reports) {
-    const state = sourceState(data, r.source);
+    const state = states[r.source] || sourceState(data, r.source);
     states[r.source] = {
       ...state,
       approvedCourses: [
@@ -108,11 +131,20 @@ export function approveCompanion(
     companionDraft: pending.length
       ? { ...draft, id: crypto.randomUUID(), reports: pending }
       : undefined,
-    blockedCourses: [...new Set([...(data.blockedCourses || []), ...excluded])],
+    blockedCourses: [
+      ...new Set([
+        ...(data.blockedCourses || []).filter(
+          (c) => !wantedKeys.has(courseKey(c)),
+        ),
+        ...excluded,
+      ]),
+    ],
     blockedItems: [...new Set([...(data.blockedItems || []), ...omitItems])],
     excluded: [
       ...new Set([
-        ...(data.excluded || []),
+        ...(data.excluded || []).filter(
+          (i) => !wantedKeys.has(courseKey(data.courses[i])),
+        ),
         ...omitCourses
           .map((c) => data.courses.indexOf(c))
           .filter((i) => i >= 0),
@@ -131,6 +163,17 @@ export function approveCompanion(
       ),
     })),
   );
+  if (
+    wanted.some(
+      (c) =>
+        !result.data.courses.includes(c) ||
+        excludedCourse(result.data, c) ||
+        result.data.excluded?.includes(result.data.courses.indexOf(c)),
+    )
+  )
+    throw Error(
+      "Course configuration changed. Review the course selection and retry.",
+    );
   for (const receipt of result.receipts)
     result.data.companionSources![receipt.source] = {
       ...sourceState(result.data, receipt.source),
@@ -141,6 +184,16 @@ export function approveCompanion(
 
 // Approvals authorize only the observed source/course pairs, never a future roster.
 export function applyCompanionReport(data: Data, report: Report) {
+  // Pre-upgrade queues may still contain open-tab observations. They are
+  // diagnostics, not fresh evidence that a confirmed deadline was withdrawn.
+  if (
+    report.coverage?.reasons.some((reason) =>
+      /open page not freshness verified|course navigation disabled/i.test(
+        reason,
+      ),
+    )
+  )
+    report = { ...report, outcome: "unavailable", items: [], courses: [] };
   const state = sourceState(data, report.source);
   const allowed = new Set(
     state.approvedCourses.filter(

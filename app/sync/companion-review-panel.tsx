@@ -10,6 +10,7 @@ import {
   type Draft,
 } from "@/app/sync/companion-review";
 import { useState } from "react";
+import { excludedCourse } from "./exclusions";
 
 export function CompanionReview({
   data,
@@ -29,7 +30,7 @@ export function CompanionReview({
         </p>
       </section>
     );
-  return <Review data={data} draft={draft} refresh={refresh} />;
+  return <Review key={draft.id} data={data} draft={draft} refresh={refresh} />;
 }
 
 function Review({
@@ -54,7 +55,12 @@ function Review({
   const [itemChoices, setItems] = useState<Record<string, boolean>>({});
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState("");
-  const courseOn = (c: string) => courseChoices[c] ?? !isZeroUnitCourse(c);
+  const archived = (c: string) =>
+    data.archivedCourses?.includes(data.courses.indexOf(c));
+  const blocked = (c: string) =>
+    excludedCourse(data, c) || data.excluded?.includes(data.courses.indexOf(c));
+  const courseOn = (c: string) =>
+    !archived(c) && (courseChoices[c] ?? (!isZeroUnitCourse(c) && !blocked(c)));
   const itemOn = (k: string) => itemChoices[k] !== false;
   const count = allRows.filter(
     (i) => courseOn(i.course) && itemOn(reviewKey(i)),
@@ -72,8 +78,9 @@ function Review({
       </header>
       <p>
         Choose what belongs in your planner. Unchecked courses and items stay
-        excluded from automatic sync. Zero-unit McMaster courses are unchecked
-        by default; you can include them if you want.
+        excluded across all portals. Selecting a previously excluded course
+        restores it for the selected sources. Zero-unit courses are unchecked by
+        default. Archived courses cannot be restored here.
       </p>
       <div>
         {sources.map((source) => {
@@ -110,7 +117,7 @@ function Review({
         <button
           className="ghost"
           onClick={() =>
-            setCourses(Object.fromEntries(codes.map((c) => [c, true])))
+            setCourses(Object.fromEntries(codes.map((c) => [c, !archived(c)])))
           }
         >
           Include all courses
@@ -131,12 +138,18 @@ function Review({
             <label className="checkline">
               <input
                 type="checkbox"
+                disabled={archived(c)}
                 checked={courseOn(c)}
                 onChange={(e) =>
                   setCourses((v) => ({ ...v, [c]: e.target.checked }))
                 }
               />
               <strong>{c}</strong> {rows.length} records
+              {archived(c)
+                ? " · Archived"
+                : blocked(c)
+                  ? " · Previously excluded"
+                  : ""}
             </label>
             {rows.length > 0 && (
               <details>

@@ -2,6 +2,7 @@ import { add, days, todayISO } from "@/app/dates";
 import { pairKey, peerMinutes, peers } from "@/app/server/circle";
 import { grace } from "@/app/social/rooms/room-model";
 import { query, batch } from "@/db/sql";
+import { activeMember, type MemberRef } from "@/app/server/social-mutations";
 export { query } from "@/db/sql";
 
 export const relation = (me: string, other: string) =>
@@ -20,7 +21,8 @@ export const seat = (id: string, handle: string, status: string, now: number) =>
 
 // One private invitation per account, including accounts from before groups existed.
 // A declined invite or a departed member never gets automatically re-added.
-export async function ensureInvitation(handle: string) {
+export async function ensureInvitation(member: MemberRef) {
+  const handle = member.handle;
   const id = "reading-" + handle;
   const result = await query(
     "SELECT 1 FROM study_groups WHERE id=?",
@@ -31,29 +33,35 @@ export async function ensureInvitation(handle: string) {
   const list = ["lumi_03", "kai_png", "samthecat", handle];
   const statements = list.map((name) =>
     query(
-      "INSERT OR IGNORE INTO group_seats(team,handle,status,changed) SELECT ?,?,?,? WHERE EXISTS(SELECT 1 FROM study_groups WHERE id=? AND created=?)",
+      `INSERT OR IGNORE INTO group_seats(team,handle,status,changed) SELECT ?,?,?,? WHERE ${activeMember} AND EXISTS(SELECT 1 FROM study_groups WHERE id=? AND created=?)`,
       id,
       name,
       name === handle ? "invited" : "joined",
       now,
+      member.id,
+      handle,
       id,
       now,
     ),
   );
   await batch([
     query(
-      "INSERT OR IGNORE INTO study_groups(id,title,host,created) VALUES(?,?,?,?)",
+      `INSERT OR IGNORE INTO study_groups(id,title,host,created) SELECT ?,?,?,? WHERE ${activeMember} AND EXISTS(SELECT 1 FROM edges WHERE pair=? AND state='accepted') AND (SELECT count(*) FROM members m WHERE m.id IN ('peer:lumi_03','peer:kai_png','peer:samthecat') AND m.id='peer:'||m.handle AND NOT EXISTS(SELECT 1 FROM account_deletions d WHERE d.owner=m.id))=3`,
       id,
       "After Hours",
       "lumi_03",
       now,
+      member.id,
+      handle,
+      pairKey(handle, "lumi_03"),
     ),
     ...statements,
   ]);
 }
 
-export async function inviteCount(handle: string) {
-  await ensureInvitation(handle);
+export async function inviteCount(member: MemberRef) {
+  const handle = member.handle;
+  await ensureInvitation(member);
   return (
     (await query(
       "SELECT COUNT(*) AS n FROM group_seats s JOIN study_groups g ON s.team=g.id JOIN edges e ON e.a=min(g.host,s.handle) AND e.b=max(g.host,s.handle) AND e.state='accepted' WHERE s.handle=? AND s.status='invited'",
