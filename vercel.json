@@ -1,6 +1,6 @@
 {
   "framework": "nextjs",
-  "buildCommand": "npm run build",
+  "buildCommand": "npm run build && if [ \"$VERCEL_ENV\" = preview ]; then npm run db:migrate; fi",
   "installCommand": "npm ci",
   "regions": ["iad1"]
 }
