@@ -12,7 +12,7 @@ import {
 
 test("16 shared browser transitions A → B, unregisters only A's endpoint and clears local pins and notifications", async () => {
   const dom = new JSDOM("", { url: "https://lock-in.example.invalid" });
-  let subscription: any = null,
+  let subscription: PushSubscription | null = null,
     closed = 0,
     unregistered = "",
     current = "A";
@@ -62,6 +62,10 @@ test("16 shared browser transitions A → B, unregisters only A's endpoint and c
     let unsubscribed = false;
     subscription = {
       endpoint: "https://fcm.googleapis.com/fcm/send/a",
+      expirationTime: null,
+      options: { userVisibleOnly: true, applicationServerKey: null },
+      getKey: () => null,
+      toJSON: () => ({ endpoint: "https://fcm.googleapis.com/fcm/send/a" }),
       unsubscribe: async () => {
         unsubscribed = true;
         subscription = null;
@@ -90,7 +94,12 @@ test("16 shared browser transitions A → B, unregisters only A's endpoint and c
     assert.equal(
       await accountPushStatus({
         endpoint: "https://fcm.googleapis.com/fcm/send/a",
-      } as PushSubscription),
+        expirationTime: null,
+        options: { userVisibleOnly: true, applicationServerKey: null },
+        getKey: () => null,
+        toJSON: () => ({ endpoint: "https://fcm.googleapis.com/fcm/send/a" }),
+        unsubscribe: async () => true,
+      }),
       false,
     );
   } finally {

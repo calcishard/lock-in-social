@@ -3,11 +3,15 @@ import { accuracyLabel, waitForReading } from "@/app/planner/location-reading";
 import { useEffect, useRef, useState } from "react";
 
 export function useLocationReading(scope: string | undefined) {
-  const [accuracy, setAccuracy] = useState<number | null>(null);
+  const [reading, setReading] = useState<{
+    scope: string | undefined;
+    accuracy: number | null;
+  } | null>(null);
+  const accuracy =
+    reading?.scope === scope ? (reading?.accuracy ?? null) : null;
   const [scanning, scan] = useState(false);
   const active = useRef<AbortController | null>(null);
   useEffect(() => {
-    setAccuracy(null);
     return () => {
       active.current?.abort();
     };
@@ -16,6 +20,8 @@ export function useLocationReading(scope: string | undefined) {
     active.current?.abort();
     const controller = new AbortController();
     active.current = controller;
+    const setAccuracy = (accuracy: number | null) =>
+      setReading({ scope, accuracy });
     setAccuracy(null);
     scan(true);
     try {

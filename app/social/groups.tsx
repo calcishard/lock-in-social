@@ -1,3 +1,4 @@
+import { PrivateImage } from "@/app/profile/private-image";
 import { api } from "@/app/client";
 import { add, duration, fmt } from "@/app/dates";
 import { photoURL } from "@/app/profile/appearance";
@@ -15,7 +16,7 @@ import {
   Users,
   UsersRound,
 } from "lucide-react";
-import { useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 
 type Group = {
   id: string;
@@ -55,7 +56,7 @@ export default function Groups({
   const contacts = social.state
     ? [social.state.me, ...social.state.friends]
     : [];
-  async function read() {
+  const read = useCallback(async () => {
     const ticket = ++serial.current;
     try {
       const r = await api(
@@ -84,20 +85,24 @@ export default function Groups({
         setDetail(null);
       }
     }
-  }
+  }, [id, previous]);
   useEffect(() => {
-    void read();
+    const initial = setTimeout(() => void read(), 0);
     const retry = () => {
       if (!document.hidden) void read();
+    };
+    const invalidate = () => {
+      serial.current++;
     };
     const poll = setInterval(retry, 15000);
     window.addEventListener("focus", retry);
     return () => {
-      serial.current++;
+      invalidate();
+      clearTimeout(initial);
       clearInterval(poll);
       window.removeEventListener("focus", retry);
     };
-  }, [id, previous]);
+  }, [read]);
   useEffect(() => {
     if (!note) return;
     const t = setTimeout(() => say(""), 3500);
@@ -164,7 +169,12 @@ export default function Groups({
   function face(name: string) {
     const p = contacts.find((f) => f.handle === name);
     return p ? (
-      <img alt="" src={photoURL(p.appearance, "avatar", name)} />
+      <PrivateImage
+        width={40}
+        height={40}
+        alt=""
+        src={photoURL(p.appearance, "avatar", name)}
+      />
     ) : (
       <span className="teamInitial">{name[0].toUpperCase()}</span>
     );
@@ -358,6 +368,18 @@ export default function Groups({
             {host && (
               <>
                 <h3>Invite friends</h3>
+                <div className="actions">
+                  {social.hasPrevious && (
+                    <button className="ghost" onClick={social.previous}>
+                      Previous page
+                    </button>
+                  )}
+                  {social.state?.nextCursor && (
+                    <button className="ghost" onClick={social.next}>
+                      Next page
+                    </button>
+                  )}
+                </div>
                 {choices.map((f) => (
                   <div key={f.handle} className="teamRow">
                     {face(f.handle)}

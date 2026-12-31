@@ -8,22 +8,25 @@ import { semester, monday } from "./semester";
 function render(page: Page) {
   const noop = () => {};
   return renderToStaticMarkup(
-    createElement(Navigation, {
-      page,
-      go: noop,
-      profile: original,
-      menu: false,
-      setMenu: noop,
-      pendingFriends: 0,
-      pendingGroups: 0,
-      settings: noop,
-      create: noop,
-      handle: "student",
-      data: semester(),
-      today: monday,
-      selectedWeek: "2027-01-11",
-      children: null,
-    }),
+    createElement(
+      Navigation,
+      {
+        page,
+        go: noop,
+        profile: original,
+        menu: false,
+        setMenu: noop,
+        pendingFriends: 0,
+        pendingGroups: 0,
+        settings: noop,
+        create: noop,
+        handle: "student",
+        data: semester(),
+        today: monday,
+        selectedWeek: "2027-01-11",
+      },
+      null,
+    ),
   );
 }
 test("timetable heading follows the selected week independently of today", () => {

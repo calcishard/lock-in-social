@@ -424,16 +424,21 @@ test("nine ChildsMath course listings can all be visited and interrupted scans r
       finish: "2027-04-30",
       discover: true,
       scanOffset: 0,
-      scanProgress: undefined as any,
+      scanProgress: undefined as
+        | { remaining: number; nextOffset: number }
+        | undefined,
     };
     await followPortal([roster], cfg, "ChildsMath", new Set(), now + 10000);
     assert.equal(new Set(seen).size, 9);
     seen.length = 0;
     const partial = [roster];
     await followPortal(partial, cfg, "ChildsMath", new Set(), now + 350);
+    assert.ok(cfg.scanProgress);
     assert.ok(cfg.scanProgress.remaining > 0);
     assert.ok(cfg.scanProgress.nextOffset > 0);
-    assert.ok(partial.some((p) => (p as any).failure === "scan_limit"));
+    assert.ok(
+      partial.some((p) => (p as { failure?: string }).failure === "scan_limit"),
+    );
     const prior = new Set(seen);
     cfg.scanOffset = cfg.scanProgress.nextOffset;
     await followPortal([roster], cfg, "ChildsMath", new Set(), now + 10000);

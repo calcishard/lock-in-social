@@ -7,6 +7,7 @@ import {
 } from "@/app/sync/companion-contract";
 import { valid } from "@/app/planner/validation";
 import { getAuthUser } from "@/app/server/auth";
+import { summarize, summaryWrite } from "@/app/server/social-summary";
 import { milestones } from "@/app/social/achievements";
 import { getDb } from "@/db";
 import { members, privateState, semester } from "@/db/schema";
@@ -130,9 +131,10 @@ export async function loadPlanner(id: string) {
     secret("rooms:" + id),
   ]);
   const companionSources = Object.fromEntries(
-    Object.entries(data.companionSources || {}).map(
-      ([source, { scan, ...status }]) => [source, status],
-    ),
+    Object.entries(data.companionSources || {}).map(([source, status]) => [
+      source,
+      { ...status, scan: undefined },
+    ]),
   );
   return {
     data: { ...data, companionSources, rooms: Object.keys(places ?? {}) },
@@ -234,7 +236,9 @@ export async function write(
     data.companionSources = {};
   }
   data.earned = previous.data.earned ?? {};
-  data.earned = milestones(data, todayISO(data.zone)).awards;
+  const now = new Date();
+  const achieved = milestones(data, todayISO(data.zone, now));
+  data.earned = achieved.awards;
   const payload = JSON.stringify({ ...data, rooms: undefined });
   if (new TextEncoder().encode(payload).length > 1900000)
     throw Error("Storage limit reached");
@@ -332,6 +336,9 @@ export async function write(
         seat.session,
       ),
     );
+  commands.push(
+    summaryWrite(id, revision + 1, payload, summarize(data, now, achieved)),
+  );
   const result = await batch(commands);
   return result[index].rowsAffected === 1
     ? { revision: revision + 1 }

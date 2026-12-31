@@ -74,6 +74,7 @@ export async function deleteAccount(
       ),
       query("DELETE FROM companion_devices WHERE owner=?", owner),
       query("DELETE FROM push_registrations WHERE owner=?", owner),
+      query("DELETE FROM social_summary WHERE owner=?", owner),
       query("DELETE FROM semester WHERE owner=?", owner),
       query(
         "DELETE FROM private_state WHERE substr(id,instr(id,':')+1)=?",

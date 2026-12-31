@@ -93,7 +93,7 @@ export async function GET(req: Request) {
     portalStart: portalStart(config.data),
     sources: Object.fromEntries(
       Object.entries(config.data.companionSources || {}).map(
-        ([source, { scan, ...status }]) => [source, status],
+        ([source, status]) => [source, { ...status, scan: undefined }],
       ),
     ),
     handle: me.handle,

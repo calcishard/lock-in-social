@@ -33,7 +33,7 @@ import { Friends } from "@/app/social/friends";
 import Groups from "@/app/social/groups";
 import { ReturnToTable, StudyRoom } from "@/app/social/rooms/rooms";
 import { useStudyRoom } from "@/app/social/rooms/use-study-room";
-import { useFriends, type Viewer } from "@/app/social/use-friends";
+import { useFriends, usePresence, type Viewer } from "@/app/social/use-friends";
 import { CompanionReview } from "@/app/sync/companion-review-panel";
 import { CompanionPanel } from "@/app/sync/companion-panel";
 import { Importer } from "@/app/sync/importer";
@@ -41,7 +41,7 @@ import { Feeds } from "@/app/sync/subscriptions";
 import { SyncBoard } from "@/app/sync/sync-board";
 import { useCalendarRefresh } from "@/app/sync/use-calendar-refresh";
 import { Check, ChevronLeft, ChevronRight, Medal } from "lucide-react";
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 
 export default function Planner({ viewer }: { viewer: Viewer }) {
   const {
@@ -64,14 +64,15 @@ export default function Planner({ viewer }: { viewer: Viewer }) {
   useView(viewer.handle);
   const storageKey = deviceKey;
   const appearance = useAppearance();
-  const [coverVisible, setCoverVisible] = useState(true);
-  useEffect(() => {
+  const [coverVisible, setCoverVisible] = useState(() => {
     try {
-      setCoverVisible(
-        localStorage.getItem(storageKey("lockin_cover_visible")) !== "false",
+      return (
+        localStorage.getItem(storageKey("lockin_cover_visible")) !== "false"
       );
-    } catch {}
-  }, []);
+    } catch {
+      return true;
+    }
+  });
   function toggleCover() {
     const visible = !coverVisible;
     setCoverVisible(visible);
@@ -81,14 +82,15 @@ export default function Planner({ viewer }: { viewer: Viewer }) {
       // The choice still survives page switches when storage is unavailable.
     }
   }
-  const [auto, setAuto] = useState(false),
+  const [auto, setAuto] = useState(() => {
+      try {
+        return localStorage.getItem(storageKey("auto-attend")) === "true";
+      } catch {
+        return false;
+      }
+    }),
     [reward, cheer] = useState(0);
   const prior = useRef<number | null>(null);
-  useEffect(() => {
-    try {
-      setAuto(localStorage.getItem(storageKey("auto-attend")) === "true");
-    } catch {}
-  }, []);
   const {
     exams,
     upcoming,
@@ -139,7 +141,7 @@ export default function Planner({ viewer }: { viewer: Viewer }) {
 
   useEffect(() => {
     setEditing(!!modal || page === "settings");
-  }, [modal, page]);
+  }, [modal, page, setEditing]);
   useCalendarRefresh(read, say);
   const { xp, streak } = useMemo(
     () => stats(data, today || todayISO(zone)),
@@ -183,19 +185,23 @@ export default function Planner({ viewer }: { viewer: Viewer }) {
       return () => clearTimeout(timeout);
     }
   }, [notice]);
-  const room = useStudyRoom(
-    initialLoaded,
-    page === "rooms",
-    async () => {
-      await read();
-      await social.refresh();
-    },
-    { semesterId: data.semesterId, courseIds: data.courseIds },
-  );
   const social = useFriends(
     state,
-    !!timer?.start || !!room.mine?.running,
     viewer.handle,
+    page === "friends" || page === "groups" || page === "rooms",
+  );
+  const { refreshSummary } = social;
+  const afterRoomSave = useCallback(async () => {
+    await read();
+    await refreshSummary();
+  }, [read, refreshSummary]);
+  const room = useStudyRoom(initialLoaded, page === "rooms", afterRoomSave, {
+    semesterId: data.semesterId,
+    courseIds: data.courseIds,
+  });
+  usePresence(
+    !!timer?.start || !!room.mine?.running,
+    !!social.summary?.me.share,
   );
   if (!initialLoaded)
     return (
@@ -442,8 +448,8 @@ export default function Planner({ viewer }: { viewer: Viewer }) {
         profile={appearance.profile}
         menu={menu}
         setMenu={setMenu}
-        pendingFriends={social.state?.incoming.length ?? 0}
-        pendingGroups={social.state?.invites ?? 0}
+        pendingFriends={social.summary?.incomingCount ?? 0}
+        pendingGroups={social.summary?.invites ?? 0}
         settings={settings}
         create={create}
         handle={viewer.handle}
@@ -504,7 +510,7 @@ export default function Planner({ viewer }: { viewer: Viewer }) {
         )}
         {page === "achievements" && (
           <BadgeShelf
-            awards={social.state?.me.awards || {}}
+            awards={social.summary?.me.awards || {}}
             data={data}
             today={today}
             full
@@ -645,9 +651,9 @@ export default function Planner({ viewer }: { viewer: Viewer }) {
             {classes(today).length > 0 && (
               <ClassList {...classProps} classes={classes(today)} />
             )}
-            {!!Object.keys(social.state?.me.awards || {}).length && (
+            {!!Object.keys(social.summary?.me.awards || {}).length && (
               <BadgeShelf
-                awards={social.state!.me.awards}
+                awards={social.summary!.me.awards}
                 open={() => go("achievements")}
               />
             )}

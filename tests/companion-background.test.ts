@@ -3,7 +3,7 @@ import test from "node:test";
 import { readFileSync } from "node:fs";
 import { DatabaseSync } from "node:sqlite";
 import { empty, type Data, type Item } from "@/app/model";
-import { ingestCompanion, type Report } from "@/app/sync/companion";
+import { ingestCompanion } from "@/app/sync/companion";
 import {
   initializeContract,
   configSignature,
@@ -64,6 +64,13 @@ function fixture(
     Object.defineProperty(globalThis, name, { configurable: true, value });
 }
 
+function legacyItem(item: Item) {
+  const copy = { ...item };
+  delete copy.providerRecordId;
+  delete copy.providerAliases;
+  delete copy.providerConfidence;
+  return copy;
+}
 function snapshot(): Data {
   const path = process.env.LOCK_IN_PLAYGROUND_SNAPSHOT;
   if (path)
@@ -116,9 +123,7 @@ function snapshot(): Data {
 test("paired browser automatically checks new portal work with all tabs closed", async () => {
   const legacy = snapshot();
   // Model data persisted before protocol 2; those rows had only external IDs.
-  legacy.items = legacy.items.map(
-    ({ providerRecordId, providerAliases, providerConfidence, ...i }) => i,
-  );
+  legacy.items = legacy.items.map((item) => legacyItem(item));
   const initial = initializeContract(legacy);
   const db = new DatabaseSync(":memory:");
   db.exec("CREATE TABLE planner (data TEXT NOT NULL)");
@@ -133,7 +138,16 @@ test("paired browser automatically checks new portal work with all tabs closed",
     skipped: number;
     received: number;
   }[] = [];
-  const storage: Record<string, any> = {};
+  type Batch = Parameters<typeof acceptBatch>[2];
+  type Storage = {
+    theme?: string;
+    device?: string;
+    scope?: string;
+    configVersion?: number;
+    last: Record<string, number>;
+    pendingBatches: Record<string, Batch[]>;
+  } & Record<string, unknown>;
+  const storage: Storage = { last: {}, pendingBatches: {} };
   const tabs = new Map<number, string>();
   const staleTabs = new Set<number>();
   const portals = new Map<string, Item[]>();
@@ -153,9 +167,22 @@ test("paired browser automatically checks new portal work with all tabs closed",
   let profileTheme = "Ocean";
   let themeAuthorized = true;
   let toolbarIcon = "";
-  const events = new Map<string, (...args: any[]) => any>();
-  const event = (name: string) => ({
-    addListener: (fn: (...args: any[]) => any) => events.set(name, fn),
+  type Reply = { running?: boolean; ok?: boolean; theme?: string };
+  type Events = {
+    message: (
+      value: { type: string } & Record<string, unknown>,
+      sender: { id: string },
+      resolve: (reply: Reply) => void,
+    ) => void;
+    alarm: (value: { name: string }) => void;
+    startup: () => void;
+    installed: () => void;
+    updated: (...args: unknown[]) => void;
+    removed: (...args: unknown[]) => void;
+  };
+  const events = {} as Events;
+  const event = <K extends keyof Events>(name: K) => ({
+    addListener: (fn: Events[K]) => (events[name] = fn),
   });
   const courseIds = new Map(
     initial.courses.map((code, i) => [String(100 + i), code]),
@@ -356,11 +383,12 @@ test("paired browser automatically checks new portal work with all tabs closed",
         args,
       }: {
         target: { tabId: number };
-        args: any[];
+        args: unknown[];
       }) => {
         const url = tabs.get(target.tabId)!;
         if (url.startsWith(S)) {
-          const [action, payload, handle] = args;
+          const [action, raw, handle] = args;
+          const payload = raw as { device: string; batch: Batch };
           if (action === "appearance") {
             assert.equal(handle, "synthetic");
             return [
@@ -438,7 +466,9 @@ test("paired browser automatically checks new portal work with all tabs closed",
             },
           ];
         }
-        return [{ result: await collect(url, args[0], args[1]) }];
+        return [
+          { result: await collect(url, String(args[0]), Boolean(args[1])) },
+        ];
       },
     },
   };
@@ -447,14 +477,14 @@ test("paired browser automatically checks new portal work with all tabs closed",
     value: chromeMock,
   });
   const message = (type: string, extra = {}) =>
-    new Promise<any>((resolve) =>
-      events.get("message")!({ type, ...extra }, { id: "synthetic" }, resolve),
+    new Promise<Reply>((resolve) =>
+      events.message({ type, ...extra }, { id: "synthetic" }, resolve),
     );
   async function tick(minutes: number) {
     now = clockStart + minutes * minute;
     const count = receipts.length;
     assert.ok(scheduled, "a real alarm must be registered before it can fire");
-    events.get("alarm")!({ name: alarmName });
+    events.alarm({ name: alarmName });
     for (let i = 0; i < 2000; i++) {
       await new Promise((r) => setTimeout(r, 10));
       if (!(await message("state")).running) return receipts.slice(count);
@@ -533,10 +563,7 @@ test("paired browser automatically checks new portal work with all tabs closed",
     assert.deepEqual(
       read()
         .items.filter((i) => initial.items.some((o) => o.id === i.id))
-        .map(
-          ({ providerRecordId, providerAliases, providerConfidence, ...i }) =>
-            i,
-        ),
+        .map((item) => legacyItem(item)),
       initial.items,
     );
     assert.equal(tabs.size, 0);
@@ -646,12 +673,12 @@ test("paired browser automatically checks new portal work with all tabs closed",
     assert.equal(scheduled, false);
     // If a stale alarm event arrives after disabling, no request may occur.
     const before = receipts.length;
-    events.get("alarm")!({ name: alarmName });
+    events.alarm({ name: alarmName });
     await new Promise((r) => setTimeout(r, 20));
     assert.equal(receipts.length, before);
     await message("settings", { automatic: true, follow: true });
     scheduled = false;
-    events.get("startup")!();
+    events.startup();
     await new Promise((r) => setTimeout(r, 20));
     assert.equal(scheduled, true);
     await message("disconnect");

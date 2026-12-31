@@ -1,3 +1,4 @@
+import { PrivateImage } from "@/app/profile/private-image";
 import { duration } from "@/app/dates";
 import { study, type Data } from "@/app/model";
 import { photoURL, type Appearance } from "@/app/profile/appearance";
@@ -125,11 +126,11 @@ export function Profile({
         </div>
       )}
       <div className="identity">
-        <img
+        <PrivateImage
+          width={96}
+          height={96}
           src={photoURL(appearance, "avatar")}
           alt=""
-          width="96"
-          height="96"
         />
         <div className="idName">
           <strong>@{handle}</strong>

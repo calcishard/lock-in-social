@@ -91,6 +91,24 @@ function verifyDecisions(base: Data, draft: Data, remote: Data) {
   }
 }
 
+const serverFields = [
+  "earned",
+  "tables",
+  "rooms",
+  "solo",
+  "courseIds",
+  "semesterId",
+  "syncConfigVersion",
+  "companionSources",
+  "companionDraft",
+  "companionReviewed",
+] as const;
+function editable(data: Data) {
+  const fields = { ...data };
+  for (const key of serverFields) Reflect.deleteProperty(fields, key);
+  return fields;
+}
+
 export function reconcile(base: Data, draft: Data, remote: Data): Data | null {
   try {
     if (base.semesterId && base.semesterId !== remote.semesterId) throw overlap;
@@ -104,38 +122,8 @@ export function reconcile(base: Data, draft: Data, remote: Data): Data | null {
       // An existing row was renamed or moved; keep the user's draft for review.
       throw overlap;
     }
-    const {
-      items: bi,
-      logs: bl,
-      links: bk,
-      earned: _be,
-      tables: _bt,
-      rooms: _br,
-      solo: _bs,
-      courseIds: _bc,
-      semesterId: _bi,
-      syncConfigVersion: _bv,
-      companionSources: _bu,
-      companionDraft: _bd,
-      companionReviewed: _brv,
-      ...b
-    } = base;
-    const {
-      items: di,
-      logs: dl,
-      links: dk,
-      earned: _de,
-      tables: _dt,
-      rooms: _dr,
-      solo: _ds,
-      courseIds: _dc,
-      semesterId: _di,
-      syncConfigVersion: _dv,
-      companionSources: _du,
-      companionDraft: _dd,
-      companionReviewed: _drv,
-      ...d
-    } = draft;
+    const { items: bi, logs: bl, links: bk, ...b } = editable(base);
+    const { items: di, logs: dl, links: dk, ...d } = editable(draft);
     const {
       items: ri,
       logs: rl,

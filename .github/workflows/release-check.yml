@@ -1,0 +1,30 @@
+name: Release checks
+on:
+  pull_request:
+  push:
+    branches: [vercel-migration, "audit/**"]
+permissions:
+  contents: read
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    env:
+      LOCK_IN_ORIGIN: https://lock-in-cs5.test
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: npm
+      - run: npm ci
+      - run: npm run lint -- --max-warnings=0
+      - run: npm run check
+      - run: npm run build
+      - run: npm run lint -- --max-warnings=0
+      - run: npm run extension:package
+      - uses: actions/upload-artifact@v4
+        with:
+          name: companion-test-origin
+          path: |
+            outputs/Lock-In-Companion.zip
+            outputs/Lock-In-Companion.build.json

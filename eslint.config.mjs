@@ -6,6 +6,7 @@ const eslintConfig = defineConfig([
   ...nextVitals,
   ...nextTs,
   globalIgnores([
+    "public/pdf.worker.min.mjs",
     "dist/**",
     ".vinext/**",
     ".wrangler/**",

@@ -1,10 +1,10 @@
 import { Logo } from "@/app/shell/logo";
 import { BookOpen, CalendarDays, ShieldCheck } from "lucide-react";
 
-export function Policies() {
+export function Policies({ expanded = false }: { expanded?: boolean } = {}) {
   return (
     <div className="notices">
-      <details>
+      <details id="privacy" open={expanded || undefined}>
         <summary>Privacy notice</summary>
         <p>
           Lock In is an independent study planner. Your account links your
@@ -38,7 +38,7 @@ export function Policies() {
           submit a privacy concern under Feedback.
         </p>
       </details>
-      <details>
+      <details id="terms" open={expanded || undefined}>
         <summary>Terms of use</summary>
         <p>
           Use the planner for your own studies. Check deadlines and instructions

@@ -43,6 +43,13 @@
       "when": 1798698978782,
       "tag": "0005_damp_ma_gnuci",
       "breakpoints": true
+    },
+    {
+      "idx": 6,
+      "version": "6",
+      "when": 1798699921531,
+      "tag": "0006_rapid_sauron",
+      "breakpoints": true
     }
   ]
 }

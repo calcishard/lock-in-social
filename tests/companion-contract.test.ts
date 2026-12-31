@@ -8,7 +8,7 @@ import {
 } from "@/app/sync/companion-review";
 import { ingestCompanion, type Report } from "@/app/sync/companion";
 import { removeItems } from "@/app/sync/exclusions";
-import { parsePage, discoverPage } from "../extension/parser.js";
+import { parsePage } from "../extension/parser.js";
 
 const setup = (): Data => ({
   ...structuredClone(empty),

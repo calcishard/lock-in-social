@@ -22,12 +22,12 @@ import { useEffect, useState } from "react";
 
 type Controller = ReturnType<typeof useStudyRoom>;
 function useClock(room: Controller) {
-  const [, tick] = useState(0);
+  const [clock, tick] = useState(0);
   useEffect(() => {
-    const i = setInterval(() => tick((n) => n + 1), 1000);
+    const i = setInterval(() => tick(Date.now()), 1000);
     return () => clearInterval(i);
   }, []);
-  return (room.state?.now || 0) + Math.max(0, Date.now() - room.at.current);
+  return (room.state?.now || 0) + Math.max(0, clock - room.observedAt);
 }
 const msAt = (p: MyChair, now: number, base: number) =>
   p.ms + (p.running ? Math.max(0, Math.min(now, p.expires) - base) : 0);

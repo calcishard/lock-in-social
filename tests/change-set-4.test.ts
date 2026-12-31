@@ -7,6 +7,7 @@ import { migrate } from "drizzle-orm/libsql/migrator";
 import { getClient, getDb } from "@/db";
 import { query } from "@/db/sql";
 import { load, write, keep, secret } from "@/app/server/store";
+import type { Seat } from "@/app/server/room-lifecycle";
 import { semester } from "./semester";
 import { bindAccount, deviceKey } from "@/app/client";
 
@@ -87,7 +88,8 @@ test("11 stable seat columns exist and stale semester starts are rejected", asyn
   const seat = await query(
     "SELECT * FROM table_sessions WHERE handle=?",
     "race",
-  ).first<any>();
+  ).first<Seat>();
+  assert.ok(seat);
   const results = await Promise.all([
     finishRoomSeat("race", seat, Date.now()),
     finishRoomSeat("race", seat, Date.now()),
@@ -214,7 +216,7 @@ test("11 simultaneous reset and room entry have exactly one winner; paused and e
     let seat = await query(
       "SELECT * FROM table_sessions WHERE handle=?",
       id,
-    ).first<any>();
+    ).first<Seat>();
     if (seat) {
       await query(
         "UPDATE table_sessions SET started=0,elapsed=240000,seen=1 WHERE handle=?",
@@ -224,7 +226,8 @@ test("11 simultaneous reset and room entry have exactly one winner; paused and e
       seat = await query(
         "SELECT * FROM table_sessions WHERE handle=?",
         id,
-      ).first<any>();
+      ).first<Seat>();
+      assert.ok(seat);
       assert.ok(await finishRoomSeat(id, seat, Date.now()));
       assert.ok(
         await write(await load(id), semester(), undefined, {

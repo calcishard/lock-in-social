@@ -51,7 +51,7 @@ export function Importer({
               " explicit cancellation markers. Check before importing."
           : "No matching lines. Use dates like Jan 18 or YYYY-MM-DD and one event per line. Scanned PDFs need pasted text.",
       );
-    } catch (e) {
+    } catch {
       say("Could not read this file. Try pasting text.");
       list([]);
       setCalendar(null);

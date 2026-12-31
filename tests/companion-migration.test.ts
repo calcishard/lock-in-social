@@ -8,7 +8,6 @@ import { getDb, getClient } from "@/db";
 import { semester as table } from "@/db/schema";
 import { load, write } from "@/app/server/store";
 import { acceptBatch } from "@/app/sync/companion-batches";
-import { approveCompanion } from "@/app/sync/companion-review";
 import { newItem } from "@/app/model";
 import { semester } from "./semester";
 test("legacy planner migration and same-date reset fence actual database writes", async () => {

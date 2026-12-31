@@ -12,6 +12,12 @@ export const semester = sqliteTable("semester", {
   payload: text("payload").notNull(),
 });
 
+export const socialSummary = sqliteTable("social_summary", {
+  owner: text("owner").primaryKey(),
+  revision: integer("revision").notNull(),
+  payload: text("payload").notNull(),
+});
+
 export const privateState = sqliteTable("private_state", {
   id: text("id").primaryKey(),
   value: text("value").notNull(),

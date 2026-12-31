@@ -1,9 +1,6 @@
 import { add, days, todayISO, weekStart } from "@/app/dates";
-import type { Data } from "@/app/model";
-import { original, type Theme } from "@/app/profile/appearance";
+import { type Theme } from "@/app/profile/appearance";
 import type { Member } from "@/app/server/store";
-import { load, secret } from "@/app/server/store";
-import { milestones } from "@/app/social/achievements";
 import { getDb } from "@/db";
 import { edges, members } from "@/db/schema";
 import { and, eq } from "drizzle-orm";
@@ -136,34 +133,5 @@ export function perUserProfile(
     weekly: Array.from({ length: played + 1 }, (_, i) =>
       peerMinutes(index, i, monday),
     ).reduce((a, b) => a + b, 0),
-  };
-}
-
-export async function profile(
-  person: typeof members.$inferSelect,
-  me: typeof members.$inferSelect,
-  zone: string,
-  ownPlan?: Data,
-) {
-  const peer = perUserProfile(person, zone, me.joined);
-  if (peer) return peer;
-  const [data, appearance] = await Promise.all([
-    person.id === me.id && ownPlan
-      ? ownPlan
-      : load(person.id).then((s) => s.data),
-    secret("appearance:" + person.id),
-  ]);
-  const { weekly, level, awards } = milestones(data, todayISO(data.zone));
-  return {
-    handle: person.handle,
-    bio: person.bio,
-    appearance: appearance ?? original,
-    level,
-    awards,
-    live: !!person.share && person.live > Date.now(),
-    weekly: person.ranked ? weekly : null,
-    ...(person.id === me.id
-      ? { share: !!person.share, ranked: !!person.ranked }
-      : {}),
   };
 }

@@ -2,7 +2,13 @@ import { api, deviceKey } from "@/app/client";
 import { empty, type Data } from "@/app/model";
 import { createDelta } from "@/app/planner/delta";
 import { reconcile } from "@/app/planner/reconcile";
-import { useEffect, useRef, useState } from "react";
+import {
+  useCallback,
+  useEffect,
+  useEffectEvent,
+  useRef,
+  useState,
+} from "react";
 
 export type SaveState =
   | "loading"
@@ -43,14 +49,14 @@ export function usePlanner() {
   const channel = useRef<BroadcastChannel | null>(null);
   const editing = useRef(false);
 
-  function adoptSnapshot(snapshot: Snapshot) {
+  const adoptSnapshot = useCallback((snapshot: Snapshot) => {
     base.current = snapshot;
     loaded.current = true;
     setInitialLoaded(true);
     setHasSavedCourses(snapshot.data.courses.length > 0);
-  }
+  }, []);
 
-  function responseError(code: number) {
+  const responseError = useCallback((code: number) => {
     if (code === 401)
       return "Sign-in expired or your account changed. Download your draft before signing in again.";
     if (code === 403)
@@ -61,69 +67,73 @@ export function usePlanner() {
       return "This planner exceeds the storage limit. Download your draft before reducing its size.";
     if (code === 429) return "Too many requests. Wait a moment and retry.";
     return "Could not save to the server. Your draft is still here; try again.";
-  }
+  }, []);
 
-  async function fetchSnapshot(): Promise<Snapshot> {
+  const fetchSnapshot = useCallback(async (): Promise<Snapshot> => {
     const res = await api("/api/semester", {
       cache: "no-store",
       signal: AbortSignal.timeout(15000),
     });
     if (!res.ok) throw Error(responseError(res.status));
     return res.json();
-  }
-  async function read(checkOnly = false, force = false) {
-    if (
-      (!force && editing.current) ||
-      (checkOnly && reading.current) ||
-      busy.current ||
-      pending.current
-    )
-      return;
-    const sequence = ++readSequence.current;
-    reading.current = true;
-    const original = base.current;
-    try {
-      if (checkOnly && loaded.current) {
-        const res = await api("/api/semester?revisionOnly=1", {
-          cache: "no-store",
-          signal: AbortSignal.timeout(15000),
-        });
-        if (!res.ok) throw Error();
-        const { revision } = (await res.json()) as { revision: number };
-        if (revision === original.revision) return;
-      }
-      const snapshot = await fetchSnapshot();
+  }, [responseError]);
+  const readSnapshot = useCallback(
+    async (checkOnly = false, force = false) => {
       if (
-        sequence === readSequence.current &&
-        (force || !editing.current) &&
-        !busy.current &&
-        !pending.current &&
-        original === base.current &&
-        snapshot.revision >= original.revision
-      ) {
-        const changed =
-          !loaded.current || snapshot.revision !== original.revision;
-        adoptSnapshot(snapshot);
-        if (changed || !checkOnly) set(snapshot.data);
-        if (changed)
-          channel.current?.postMessage({ revision: snapshot.revision });
-        status("ready");
-      }
-    } catch {
-      // A transient network issue must not hide a previously loaded planner.
-      if (
-        sequence === readSequence.current &&
-        !loaded.current &&
-        !pending.current &&
-        !busy.current
+        (!force && editing.current) ||
+        (checkOnly && reading.current) ||
+        busy.current ||
+        pending.current
       )
-        status("offline");
-    } finally {
-      if (sequence === readSequence.current) reading.current = false;
-    }
-  }
+        return;
+      const sequence = ++readSequence.current;
+      reading.current = true;
+      const original = base.current;
+      try {
+        if (checkOnly && loaded.current) {
+          const res = await api("/api/semester?revisionOnly=1", {
+            cache: "no-store",
+            signal: AbortSignal.timeout(15000),
+          });
+          if (!res.ok) throw Error();
+          const { revision } = (await res.json()) as { revision: number };
+          if (revision === original.revision) return;
+        }
+        const snapshot = await fetchSnapshot();
+        if (
+          sequence === readSequence.current &&
+          (force || !editing.current) &&
+          !busy.current &&
+          !pending.current &&
+          original === base.current &&
+          snapshot.revision >= original.revision
+        ) {
+          const changed =
+            !loaded.current || snapshot.revision !== original.revision;
+          adoptSnapshot(snapshot);
+          if (changed || !checkOnly) set(snapshot.data);
+          if (changed)
+            channel.current?.postMessage({ revision: snapshot.revision });
+          status("ready");
+        }
+      } catch {
+        // A transient network issue must not hide a previously loaded planner.
+        if (
+          sequence === readSequence.current &&
+          !loaded.current &&
+          !pending.current &&
+          !busy.current
+        )
+          status("offline");
+      } finally {
+        if (sequence === readSequence.current) reading.current = false;
+      }
+    },
+    [adoptSnapshot, fetchSnapshot],
+  );
+  const pollRead = useEffectEvent(readSnapshot);
   useEffect(() => {
-    void read();
+    const initial = setTimeout(() => void pollRead(), 0);
     const warn = (e: BeforeUnloadEvent) => {
       if (pending.current || busy.current) {
         e.preventDefault();
@@ -131,10 +141,10 @@ export function usePlanner() {
       }
     };
     const poll = () => {
-      if (!document.hidden) void read(true);
+      if (!document.hidden) void pollRead(true);
     };
     const refresh = () => {
-      if (!document.hidden) void read();
+      if (!document.hidden) void pollRead();
     };
     const interval = setInterval(poll, refreshMs);
     if (typeof BroadcastChannel !== "undefined") {
@@ -145,7 +155,7 @@ export function usePlanner() {
           Number.isSafeInteger(event.data?.revision) &&
           event.data.revision > base.current.revision
         )
-          void read();
+          void pollRead();
       };
     }
     window.addEventListener("beforeunload", warn);
@@ -153,6 +163,7 @@ export function usePlanner() {
     window.addEventListener("online", refresh);
     document.addEventListener("visibilitychange", refresh);
     return () => {
+      clearTimeout(initial);
       clearInterval(interval);
       channel.current?.close();
       channel.current = null;
@@ -267,6 +278,16 @@ export function usePlanner() {
     link.click();
     setTimeout(() => URL.revokeObjectURL(url), 1000);
   }
+  const read = useCallback(() => readSnapshot(), [readSnapshot]);
+  const readNow = useCallback(() => readSnapshot(false, true), [readSnapshot]);
+  const setEditing = useCallback(
+    (value: boolean) => {
+      const wasEditing = editing.current;
+      editing.current = value;
+      if (wasEditing && !value) void readSnapshot(true);
+    },
+    [readSnapshot],
+  );
   return {
     data,
     state,
@@ -276,13 +297,9 @@ export function usePlanner() {
     formVersion,
     save,
     flush,
-    read: () => read(),
-    readNow: () => read(false, true),
-    setEditing: (value: boolean) => {
-      const wasEditing = editing.current;
-      editing.current = value;
-      if (wasEditing && !value) void read(true);
-    },
+    read,
+    readNow,
+    setEditing,
     downloadDraft,
     reload: async () => {
       if (busy.current) return;

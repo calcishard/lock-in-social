@@ -1,3 +1,4 @@
+import { PrivateImage } from "@/app/profile/private-image";
 import { fmt } from "@/app/dates";
 import { type Data } from "@/app/model";
 import type { Appearance } from "@/app/profile/appearance";
@@ -91,7 +92,7 @@ export function Navigation({
   data: Data;
   today: string;
   selectedWeek: string;
-  children: React.ReactNode;
+  children?: React.ReactNode;
 }) {
   const { courses, links } = data;
   const inSocial = typeof page === "string" && socialPages.includes(page);
@@ -173,7 +174,12 @@ export function Navigation({
           aria-expanded={menu}
           aria-label="All pages and quick links"
         >
-          <img alt="" src={photoURL(profile, "avatar")} />
+          <PrivateImage
+            width={40}
+            height={40}
+            alt=""
+            src={photoURL(profile, "avatar")}
+          />
         </button>
       </div>
     </div>
@@ -248,7 +254,12 @@ export function Navigation({
         })}
       </nav>
       <div className="profile">
-        <img width="40" height="40" alt="" src={photoURL(profile, "avatar")} />
+        <PrivateImage
+          width={40}
+          height={40}
+          alt=""
+          src={photoURL(profile, "avatar")}
+        />
         <div>
           <strong>@{handle}</strong>
           <small>{data.school || data.term}</small>

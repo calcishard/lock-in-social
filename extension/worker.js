@@ -1268,7 +1268,7 @@ async function sync(manual) {
           }
         }
         const breakdown = [...byCourse]
-          .filter(([_, v]) => v.seen || v.matched)
+          .filter(([, v]) => v.seen || v.matched)
           .map(([c, v]) => c + ": " + v.matched + "/" + v.seen)
           .join("; ");
         const rawRoster = pages.filter(

@@ -238,8 +238,7 @@ export function ingestCompanion(data: Data, reports: Report[]) {
     for (const code of report.courses || [])
       next = addDiscoveredCourse(next, code);
     const rows = new Map<string, Item | null>();
-    let skipped = 0,
-      rejected = 0,
+    let rejected = 0,
       excluded = 0,
       duplicates = 0;
     for (const raw of report.items) {
@@ -263,7 +262,6 @@ export function ingestCompanion(data: Data, reports: Report[]) {
           candidate.blockedItems?.includes(legacyItemKey(raw.course, item)) ||
           (item.external && candidate.skipIds?.includes(item.external))
         ) {
-          skipped++;
           excluded++;
           continue;
         }
@@ -279,7 +277,6 @@ export function ingestCompanion(data: Data, reports: Report[]) {
               old.end !== item.end))
         ) {
           rows.set(id, null);
-          skipped++;
         } else {
           if (old) duplicates++;
           rows.set(
@@ -305,7 +302,6 @@ export function ingestCompanion(data: Data, reports: Report[]) {
           );
         }
       } catch {
-        skipped++;
         rejected++;
       }
     }

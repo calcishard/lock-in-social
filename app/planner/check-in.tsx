@@ -21,13 +21,16 @@ export function CheckIn({
   const { courses } = data;
   const [, tick] = useState(0),
     [working, busy] = useState(false),
-    [message, set] = useState(""),
-    last = useRef(0);
+    [feedback, setFeedback] = useState<{ id: string; message: string } | null>(
+      null,
+    ),
+    last = useRef<{ id: string; at: number } | null>(null);
   const date = todayISO(data.zone);
   const time = localTime(data.zone);
   const current = data.items.find(
     (i) => inClass(i, date, time) && i.status !== "Attended",
   );
+  const message = feedback?.id === current?.id ? (feedback?.message ?? "") : "";
   const { measure, display } = useLocationReading(current?.id);
   const pinned = current && localPins()[locKey(current)];
   async function locate() {
@@ -40,8 +43,9 @@ export function CheckIn({
     )
       return;
     busy(true);
+    const set = (message: string) => setFeedback({ id: current.id, message });
     set("");
-    last.current = Date.now();
+    last.current = { id: current.id, at: Date.now() };
     try {
       const fix = await measure();
       if (
@@ -81,7 +85,13 @@ export function CheckIn({
   const check = useEffectEvent(() => {
     if (document.hidden) return;
     tick((n) => n + 1);
-    if (auto && pinned && Date.now() - last.current > 60000) locate();
+    if (
+      auto &&
+      pinned &&
+      (last.current?.id !== current?.id ||
+        Date.now() - (last.current?.at ?? 0) > 60000)
+    )
+      locate();
   });
   useEffect(() => {
     const id = setInterval(() => check(), 12000);
@@ -92,10 +102,6 @@ export function CheckIn({
       document.removeEventListener("visibilitychange", wake);
     };
   }, []);
-  useEffect(() => {
-    set("");
-    last.current = 0;
-  }, [current?.id]);
   if (!current) return null;
   return (
     <section className="card checkin">

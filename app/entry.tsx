@@ -28,7 +28,6 @@ export default function Entry({
   }, [namespace]);
   useEffect(() => {
     let live = true;
-    setReadyFor("");
     void prepareBrowserAccount(handle, namespace).finally(() => {
       if (live) setReadyFor(accountKey);
     });

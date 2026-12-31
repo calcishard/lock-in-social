@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from "react";
+import React, { useState } from "react";
 import { sortDates, type Item } from "@/app/model";
 import { deviceKey } from "@/app/client";
 
@@ -17,13 +17,14 @@ export function TaskGroups({
   render: (item: Item, all: boolean) => React.ReactNode;
 }) {
   const [all, showAll] = useState(false);
-  const [byCourse, group] = useState(false);
-  const [filter, select] = useState("");
-  useEffect(() => {
+  const [byCourse, group] = useState(() => {
     try {
-      group(localStorage.getItem(deviceKey("lockin_task_group")) === "course");
-    } catch {}
-  }, []);
+      return localStorage.getItem(deviceKey("lockin_task_group")) === "course";
+    } catch {
+      return false;
+    }
+  });
+  const [filter, select] = useState("");
   const headings = byCourse ? courses : labels;
   const options = byCourse ? labels : courses;
   const sections = headings.map(() => [] as Item[]);

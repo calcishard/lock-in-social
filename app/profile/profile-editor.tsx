@@ -1,3 +1,4 @@
+import { PrivateImage } from "@/app/profile/private-image";
 import { api } from "@/app/client";
 import {
   isTheme,
@@ -122,21 +123,25 @@ async function resize(file: File, photo: Photo) {
 function usePhoto(initial: Appearance, photo: Photo) {
   const input = useRef<HTMLInputElement>(null);
   const [value, set] = useState<Blob | "keep" | "default">("keep");
-  const [url, setUrl] = useState("");
+  const [preview, setPreview] = useState<{ value: Blob; url: string } | null>(
+    null,
+  );
   useEffect(() => {
-    if (typeof value === "string") {
-      setUrl("");
-      return;
-    }
+    if (typeof value === "string") return;
     const src = URL.createObjectURL(value);
-    setUrl(src);
-    return () => URL.revokeObjectURL(src);
+    const id = setTimeout(() => setPreview({ value, url: src }), 0);
+    return () => {
+      clearTimeout(id);
+      URL.revokeObjectURL(src);
+    };
   }, [value]);
   return {
     input,
     value,
     set,
-    url: url || photoURL(value === "default" ? original : initial, photo),
+    url:
+      (preview?.value === value ? preview.url : "") ||
+      photoURL(value === "default" ? original : initial, photo),
     custom: value === "keep" ? !!initial[photo] : value !== "default",
   };
 }
@@ -263,7 +268,12 @@ export function ProfileEditor({
           <div className="photoTools">{picker("banner", "Change banner")}</div>
         </div>
         <div className="photoTools sampleBar">
-          <img src={avatar.url} alt="Profile picture preview" />
+          <PrivateImage
+            width={96}
+            height={96}
+            src={avatar.url}
+            alt="Profile picture preview"
+          />
           {picker("avatar", "Change picture")}
         </div>
       </div>

@@ -1,3 +1,4 @@
+import { PrivateImage } from "@/app/profile/private-image";
 import { palettes, photoURL, type Appearance } from "@/app/profile/appearance";
 import { clockText, type Chair } from "@/app/social/rooms/room-model";
 import { memo, type CSSProperties } from "react";
@@ -291,7 +292,12 @@ export function Student({
       </div>
       <div className="deskFace">
         {appearance ? (
-          <img alt="" src={photoURL(appearance, "avatar", person.handle)} />
+          <PrivateImage
+            width={40}
+            height={40}
+            alt=""
+            src={photoURL(appearance, "avatar", person.handle)}
+          />
         ) : (
           person.handle[0].toUpperCase()
         )}

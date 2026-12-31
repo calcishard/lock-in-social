@@ -1,7 +1,9 @@
+import { PrivateImage } from "@/app/profile/private-image";
+import { api } from "@/app/client";
 import { duration } from "@/app/dates";
 import { palettes, photoURL } from "@/app/profile/appearance";
 import { BadgeShelf } from "@/app/social/badge-shelf";
-import type { Viewer, useFriends } from "@/app/social/use-friends";
+import type { Person, Viewer, useFriends } from "@/app/social/use-friends";
 import {
   ChevronRight,
   Clipboard,
@@ -13,7 +15,7 @@ import {
   UserPlus,
   Users,
 } from "lucide-react";
-import { type CSSProperties, useState } from "react";
+import { type CSSProperties, useEffect, useState } from "react";
 
 export function Friends({
   social,
@@ -34,6 +36,24 @@ export function Friends({
   const [target, view] = useState(""),
     [course, select] = useState(0),
     [info, tell] = useState("");
+  const [detail, setDetail] = useState<Person | null>(null);
+  const selected = state?.friends.find((f) => f.handle === target);
+  useEffect(() => {
+    if (!selected) return;
+    const controller = new AbortController();
+    void api("/api/friends?handle=" + encodeURIComponent(selected.handle), {
+      cache: "no-store",
+      signal: controller.signal,
+    })
+      .then(async (res) => (res.ok ? ((await res.json()) as Person) : null))
+      .then((person) => {
+        if (!controller.signal.aborted) setDetail(person);
+      })
+      .catch(() => {
+        if (!controller.signal.aborted) setDetail(null);
+      });
+    return () => controller.abort();
+  }, [selected]);
   if (!state)
     return (
       <section className="card">
@@ -45,8 +65,17 @@ export function Friends({
     );
   const { friends, incoming, outgoing, me } = state;
   const p =
-    target === me.handle ? me : friends.find((f) => f.handle === target);
+    target === me.handle
+      ? me
+      : selected && detail?.handle === target
+        ? {
+            ...detail,
+            ...selected,
+            weekly: selected.ranked ? detail.weekly : null,
+          }
+        : null;
   function open(name: string) {
+    setDetail(null);
     view(name);
     tell("");
     window.scrollTo(0, 0);
@@ -65,6 +94,18 @@ export function Friends({
     )
       void update("block", { handle }, "Account blocked.");
   }
+  if (selected && !p)
+    return (
+      <section className="card">
+        <button className="ghost" onClick={() => open("")}>
+          All friends
+        </button>
+        <p>Loading profile…</p>
+        <button className="text" onClick={refresh}>
+          Refresh
+        </button>
+      </section>
+    );
   if (p) {
     const mine = p.handle === viewer.handle;
     return (
@@ -120,7 +161,12 @@ export function Friends({
               }}
             />
             <div className="identity">
-              <img alt="" src={photoURL(p.appearance, "avatar", p.handle)} />
+              <PrivateImage
+                width={96}
+                height={96}
+                alt=""
+                src={photoURL(p.appearance, "avatar", p.handle)}
+              />
               <div className="idName">
                 <strong>@{p.handle}</strong>
                 <small>{p.live ? "● Studying now" : "Friends only"}</small>
@@ -180,6 +226,18 @@ export function Friends({
   }
   return (
     <>
+      <div className="actions">
+        {social.hasPrevious && (
+          <button className="ghost" onClick={social.previous}>
+            Previous page
+          </button>
+        )}
+        {state.nextCursor && (
+          <button className="ghost" onClick={social.next}>
+            Next page
+          </button>
+        )}
+      </div>
       <div className="peopleLayout">
         <div className="stack peopleTools">
           <section className="card formCard">
@@ -377,7 +435,9 @@ export function Friends({
                   key={f.handle}
                   onClick={() => open(f.handle)}
                 >
-                  <img
+                  <PrivateImage
+                    width={42}
+                    height={42}
                     alt=""
                     src={photoURL(f.appearance, "avatar", f.handle)}
                   />

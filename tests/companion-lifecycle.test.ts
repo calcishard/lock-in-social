@@ -2,8 +2,11 @@ import assert from "node:assert/strict";
 import test from "node:test";
 const S = "https://lock-in.example.invalid";
 test("12 pairing requires consent; revoked device stops before portals and clears only extension state", async () => {
-  const storage: Record<string, any> = {};
-  const tabs = new Map<number, any>([
+  const storage: Record<string, unknown> = {};
+  const tabs = new Map<
+    number,
+    { id: number; url: string; status: string; active: boolean }
+  >([
     [1, { id: 1, url: S, status: "complete", active: true }],
     [
       2,
@@ -20,9 +23,20 @@ test("12 pairing requires consent; revoked device stops before portals and clear
     status = 200,
     visits = 0,
     revokeOnVisit = false;
-  const events: Record<string, any> = {};
-  const event = (name: string) => ({
-    addListener: (cb: any) => (events[name] = cb),
+  type Reply = { running?: boolean; ok?: boolean };
+  type Events = {
+    message: (
+      value: { type: string } & Record<string, unknown>,
+      sender: { id: string },
+      resolve: (reply: Reply) => void,
+    ) => void;
+    alarm: (value: { name: string }) => void;
+    startup: () => void;
+    installed: () => void;
+  };
+  const events = {} as Events;
+  const event = <K extends keyof Events>(name: K) => ({
+    addListener: (cb: Events[K]) => (events[name] = cb),
   });
   const cfg = {
     handle: "fixture",
@@ -45,7 +59,8 @@ test("12 pairing requires consent; revoked device stops before portals and clear
     storage: {
       local: {
         get: async () => structuredClone(storage),
-        set: async (v: any) => Object.assign(storage, structuredClone(v)),
+        set: async (v: Record<string, unknown>) =>
+          Object.assign(storage, structuredClone(v)),
         remove: async (keys: string[]) => {
           for (const k of keys) delete storage[k];
         },
@@ -64,7 +79,7 @@ test("12 pairing requires consent; revoked device stops before portals and clear
     tabs: {
       query: async () => [...tabs.values()],
       get: async (id: number) => tabs.get(id),
-      create: async ({ url, active }: any) => {
+      create: async ({ url, active }: { url: string; active: boolean }) => {
         if (!url.startsWith(S)) {
           visits++;
           if (revokeOnVisit) status = 403;
@@ -78,7 +93,7 @@ test("12 pairing requires consent; revoked device stops before portals and clear
       },
     },
     scripting: {
-      executeScript: async ({ args }: any) => {
+      executeScript: async ({ args }: { args: [string, ...unknown[]] }) => {
         const [action] = args;
         if (action === "appearance")
           return [{ result: { ok: true, payload: { theme: "Sakura" } } }];
@@ -110,8 +125,8 @@ test("12 pairing requires consent; revoked device stops before portals and clear
   });
   try {
     await import("../extension/worker.js");
-    const msg = (type: string, extra: any = {}) =>
-      new Promise<any>((resolve) =>
+    const msg = (type: string, extra: Record<string, unknown> = {}) =>
+      new Promise<Reply>((resolve) =>
         events.message({ type, ...extra }, { id: "fixture" }, resolve),
       );
     const idle = async () => {
