@@ -105,10 +105,17 @@ test("Avenue selects the configured winter term and reads full accessible roster
   const base = "https://avenue.cllmcmaster.ca";
   let selected = "2026 Fall";
   let clicks = 0;
+  let winterPolls = 0;
   const tab = (label: string) => ({
-    innerText: label,
+    // Live d2l-tab custom elements expose semester names via text/title.
+    innerText: "",
+    textContent: "",
     getAttribute: (name: string) =>
-      name === "aria-selected" ? String(selected === label) : null,
+      name === "aria-selected"
+        ? String(selected === label)
+        : name === "text" || name === "title"
+          ? label
+          : null,
     getClientRects: () => [1],
     click: () => {
       selected = label;
@@ -123,7 +130,9 @@ test("Avenue selects the configured winter term and reads full accessible roster
     "COMPSCI 1DM3:Discrete Mathematics for Computer Science, COMPSCI_1DM3_doliskaj_2271, 2027 Winter";
   const card = (id: number, label: string) => ({
     ...anchor(base + "/d2l/home/" + id, label, true),
-    innerText: label.split(":")[0],
+    innerText: label,
+    getAttribute: (name: string) =>
+      name === "href" ? base + "/d2l/home/" + id : null,
   });
   const cleanup = fixture(
     base + "/d2l/home",
@@ -141,7 +150,7 @@ test("Avenue selects the configured winter term and reads full accessible roster
         )
           return [selected === "2027 Winter" ? winter : fall];
         if (selector === "a[href]")
-          return selected === "2027 Winter"
+          return selected === "2027 Winter" && ++winterPolls >= 3
             ? [card(829399, dm), card(826473, math)]
             : [card(123, "COMPSCI 1JC3:Computational Thinking, 2026 Fall")];
         return [];
@@ -149,7 +158,9 @@ test("Avenue selects the configured winter term and reads full accessible roster
     });
     const page = await collectVisible("Avenue", true, "2027-01-04");
     assert.equal(clicks, 1);
+    assert.ok(winterPolls >= 3);
     assert.equal(page.selectedTerm, "2027 Winter");
+    assert.deepEqual(page.availableTerms, ["2026 Fall", "2027 Winter"]);
     assert.deepEqual(
       page.navigation?.map((x) => x.title),
       [dm, math],

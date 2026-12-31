@@ -669,7 +669,7 @@ async function sync(manual) {
               if (
                 source === "Avenue" &&
                 page.status === "visible" &&
-                !page.navigation?.some((x) => x.courseHome)
+                !navigationTargets(page, cfg, source).some((x) => x.courseHome)
               ) {
                 await delay(800);
                 page = await readTab(
@@ -766,9 +766,29 @@ async function sync(manual) {
           .filter(([_, v]) => v.seen || v.matched)
           .map(([c, v]) => c + ": " + v.matched + "/" + v.seen)
           .join("; ");
-        const trace =
+        const rawRoster = pages.filter(
+          (p) => p.status === "visible" && p.pageKind === "roster",
+        );
+        const rosterCards = rawRoster.flatMap((p) =>
+          (p.navigation || []).filter((x) => x.courseHome),
+        );
+        const eligibleCards = rawRoster.flatMap((p) =>
+          navigationTargets(p, cfg, source).filter((x) => x.courseHome),
+        );
+        const observedTerms = [
+          ...new Set(rawRoster.map((p) => p.selectedTerm).filter(Boolean)),
+        ];
+        const availableTerms = [
+          ...new Set(rawRoster.flatMap((p) => p.availableTerms || [])),
+        ];
+        const scope = ` Planner: ${cfg.start} to ${cfg.finish}; automatic discovery ${cfg.discover ? "on" : "off"}; ${cfg.courses.length} configured, ${cfg.excludedCourses?.length || 0} excluded.`;
+        const rosterTrace =
           source === "Mosaic"
             ? ""
+            : ` Roster cards: ${rosterCards.length} visible, ${eligibleCards.length} eligible.${source === "Avenue" ? " Selected: " + (observedTerms.join(", ") || "not detected") + ". Available: " + (availableTerms.join(", ") || "not detected") + "." : ""}`;
+        const trace =
+          source === "Mosaic"
+            ? scope
             : ` Scanned ${counts("roster")} roster, ${counts("course")} course, ${counts("dates")} date lists; ${candidates} matching list links (${dateLinks} date links; ${rosterDates} roster-derived list targets), ${attempts} date visits, ${failed} unavailable, ${dated} dated rows/cards.${breakdown ? " By course (matched/dated): " + breakdown + "." : ""}`;
         const res = await bridge(
           connection.tab,
@@ -792,7 +812,11 @@ async function sync(manual) {
           Object.assign(cfg, updated.payload);
         const receipt = res.payload?.receipts?.find((r) => r.source === source);
         if (!receipt) throw Error("Lock In did not confirm the import.");
-        if (receipt.pending !== undefined) awaitingReview = true;
+        if (
+          receipt.pending !== undefined &&
+          (receipt.pending > 0 || report.courses.length > 0)
+        )
+          awaitingReview = true;
         const current = await get();
         const detail =
           pages.some(
@@ -817,7 +841,10 @@ async function sync(manual) {
             {
               ...receipt,
               detectedCourses: report.courses.length,
-              detail: detail + trace,
+              detail:
+                detail +
+                trace +
+                (source === "Mosaic" ? "" : scope + rosterTrace),
               pages: pages.length,
             },
             ...(current.results || []).filter((r) => r.source !== source),

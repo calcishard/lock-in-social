@@ -101,11 +101,21 @@ export async function collectVisible(
   }
   // Avenue defaults to the current term even when the planner is set to the
   // next one. Select the exact visible semester tab on our temporary roster.
-  const termLabel = (e) => text(e, 100) || e.getAttribute("aria-label") || "";
+  const termLabel = (e) =>
+    // Brightspace d2l-tab hosts have empty innerText; their visible shadow
+    // label comes from the text/title attributes.
+    text(e, 100) ||
+    e.getAttribute("aria-label") ||
+    e.getAttribute("text") ||
+    e.getAttribute("title") ||
+    "";
+
   const normalizedTerm = (s) => {
-    const m = s.match(
-      /^(?:(20\d{2})\s+(Winter|Fall|Spring(?:\s*\/\s*Summer)?|Summer)|(Winter|Fall|Spring(?:\s*\/\s*Summer)?|Summer)\s+(20\d{2}))(?:\s+Term)?$/i,
-    );
+    const m = s
+      .trim()
+      .match(
+        /^(?:(20\d{2})\s+(Winter|Fall|Spring(?:\s*\/\s*Summer)?|Summer)|(Winter|Fall|Spring(?:\s*\/\s*Summer)?|Summer)\s+(20\d{2}))(?:\s+Term)?$/i,
+      );
     if (!m) return "";
     const season = (m[2] || m[3]).toLowerCase();
     return (
@@ -128,10 +138,31 @@ export async function collectVisible(
         (e) => normalizedTerm(termLabel(e)) === target,
       );
       if (tab) {
-        if (normalizedTerm(selectedTermLabel() || "") !== target) {
-          tab.click();
-          await new Promise((resolve) => setTimeout(resolve, 900));
+        if (normalizedTerm(selectedTermLabel() || "") !== target) tab.click();
+        // The tab may select before its asynchronous course cards render.
+        // Wait for the intended selection and an actual matching card.
+        for (let poll = 0; poll < 8; poll++) {
           roots = shadowRoots();
+          if (
+            normalizedTerm(selectedTermLabel() || "") === target &&
+            all("a[href]").some((a) => {
+              if (
+                !/\/d2l\/home\/\d+\/?$/.test(
+                  new URL(a.href, location.href).pathname,
+                )
+              )
+                return false;
+              const label = a.getAttribute("aria-label") || text(a, 300);
+              return (
+                label.toLowerCase().includes(target) ||
+                label
+                  .toLowerCase()
+                  .includes(target.split(" ").reverse().join(" "))
+              );
+            })
+          )
+            break;
+          await new Promise((resolve) => setTimeout(resolve, 300));
         }
         break;
       }
@@ -177,6 +208,16 @@ export async function collectVisible(
     if (courseLabel) headings.push(courseLabel[0]);
   }
   const selectedTerm = source === "Avenue" ? selectedTermLabel() : undefined;
+  const availableTerms =
+    source === "Avenue" && pageKind === "roster"
+      ? [
+          ...new Set(
+            all('[role="tab"],d2l-tab')
+              .map(termLabel)
+              .filter((s) => normalizedTerm(s)),
+          ),
+        ].slice(0, 12)
+      : undefined;
   const context = [title, ...headings].join(" ");
   if (
     source === "Mosaic" &&
@@ -553,6 +594,7 @@ export async function collectVisible(
     title,
     headings,
     selectedTerm,
+    availableTerms,
     tables,
     grid,
     cards,

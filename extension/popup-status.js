@@ -28,6 +28,13 @@ export function portalStatus(state, source) {
         "Open the portal and sync again.",
       detail,
     };
+  if (result.pending === 0 && result.detectedCourses === 0)
+    return {
+      label: "No matching records",
+      tone: "warn",
+      summary: "0 courses detected · 0 records",
+      detail,
+    };
   if (result.pending !== undefined)
     return {
       label: "Awaiting review",

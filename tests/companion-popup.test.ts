@@ -99,3 +99,21 @@ test("pending course discovery is visible even without coursework", () => {
     "2 courses detected · 0 records · Confirm in Lock In",
   );
 });
+
+test("an empty first-sync receipt does not masquerade as a ready import", () => {
+  const status = portalStatus(
+    {
+      results: [
+        {
+          source: "Avenue",
+          outcome: "partial",
+          pending: 0,
+          detectedCourses: 0,
+        },
+      ],
+    },
+    "Avenue",
+  );
+  assert.equal(status.label, "No matching records");
+  assert.equal(status.tone, "warn");
+});
