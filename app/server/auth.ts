@@ -1,4 +1,3 @@
-import { auth, currentUser } from "@clerk/nextjs/server";
 import { redirect } from "next/navigation";
 import { cache } from "react";
 import { isMcMasterEmail } from "./university-email";
@@ -16,6 +15,8 @@ export function authConfigured() {
 }
 export const getAuthUser = cache(async () => {
   if (!authConfigured()) return null;
+  // Database-only jobs and credential-free tests must not initialize Clerk.
+  const { auth, currentUser } = await import("@clerk/nextjs/server");
   const { userId } = await auth();
   if (!userId) return null;
   const now = Date.now();
@@ -37,6 +38,7 @@ export const getAuthUser = cache(async () => {
 });
 export async function requireAuthUser() {
   if (!authConfigured()) redirect("/sign-in");
+  const { auth } = await import("@clerk/nextjs/server");
   const { userId } = await auth();
   if (!userId) redirect("/sign-in");
   const user = await getAuthUser();
