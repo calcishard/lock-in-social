@@ -47,6 +47,7 @@ export async function PUT(req: Request) {
   data.companionSources = old.data.companionSources;
   data.semesterId = old.data.semesterId;
   data.syncConfigVersion = old.data.syncConfigVersion;
+  data.companionReplayVersion = old.data.companionReplayVersion;
   data.companionReviewed = old.data.companionReviewed;
   // Course rows are append-only, so stable IDs and existing logs remain meaningful.
   if (data.courses.length < old.data.courses.length) return json(null, 400);

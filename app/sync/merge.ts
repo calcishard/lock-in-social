@@ -25,7 +25,11 @@ export function releaseFields(old: Item, incoming: Item): Partial<Item> {
       ? { firstSeen: old.firstSeen || incoming.firstSeen }
       : {}),
     ...(incoming.availableSince
-      ? { availableSince: old.availableSince || incoming.availableSince }
+      ? {
+          availableSince: [old.availableSince, incoming.availableSince]
+            .filter(Boolean)
+            .sort()[0],
+        }
       : {}),
     ...(incoming.closingDate
       ? { closingDate: incoming.closingDate, closingTime: incoming.closingTime }
@@ -106,7 +110,7 @@ export function merge(
         if (i.providerRecordId)
           return (
             old.providerRecordId === i.providerRecordId ||
-            (!old.providerRecordId && old.id === i.id)
+            (!old.providerRecordId && old.imported === true && old.id === i.id)
           );
         if (old.providerRecordId && old.external !== i.external) return false;
         if (i.external) {
@@ -185,7 +189,11 @@ export function merge(
         ...old,
         ...identity,
         ...(i.availableSince
-          ? { availableSince: old.availableSince || i.availableSince }
+          ? {
+              availableSince: [old.availableSince, i.availableSince]
+                .filter(Boolean)
+                .sort()[0],
+            }
           : {}),
         ...(i.firstSeen ? { firstSeen: old.firstSeen || i.firstSeen } : {}),
       };

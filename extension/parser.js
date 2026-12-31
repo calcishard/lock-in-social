@@ -1,3 +1,8 @@
+import {
+  portalRecord,
+  observationKey,
+  observedMetadata,
+} from "./record-contract.js";
 import { validPortalQuery } from "./portal-link.js";
 import {
   courseCandidates,
@@ -81,9 +86,15 @@ export function termConfirmed(text, cfg) {
   );
 }
 
-export function parseDate(input, cfg, confirmed = false, release = false) {
+export function parseDate(
+  input,
+  cfg,
+  confirmed = false,
+  release = false,
+  closing = false,
+) {
   const s = String(input || "").trim();
-  if (!s || invalid.test(s) || /\b(?:PST|PDT|UTC|GMT)\b/i.test(s)) return null;
+  if (!s || invalid.test(s) || /\b(?:UTC|GMT)\s*[+-]\d/i.test(s)) return null;
   const dates = [
     ...s.matchAll(
       /\b(20\d\d)[-\/](\d{1,2})[-\/](\d{1,2})\b|\b(Jan(?:uary)?|Feb(?:ruary)?|Mar(?:ch)?|Apr(?:il)?|May|Jun(?:e)?|Jul(?:y)?|Aug(?:ust)?|Sep(?:tember)?|Oct(?:ober)?|Nov(?:ember)?|Dec(?:ember)?)\.?\s+(\d{1,2})(?:st|nd|rd|th)?(?:,?\s+(20\d{2}))?\b|\b(\d{1,2})(?:st|nd|rd|th)?\s+(Jan(?:uary)?|Feb(?:ruary)?|Mar(?:ch)?|Apr(?:il)?|May|Jun(?:e)?|Jul(?:y)?|Aug(?:ust)?|Sep(?:tember)?|Oct(?:ober)?|Nov(?:ember)?|Dec(?:ember)?)\.?(?:,?\s+(20\d{2}))?\b/gi,
@@ -107,11 +118,52 @@ export function parseDate(input, cfg, confirmed = false, release = false) {
         +(m[3] || m[5] || m[7]),
       ),
     )
-    .filter((d) => d && (release || d >= cfg.start) && d <= cfg.finish);
-  if (candidates.length !== 1) return null;
+    .filter(Boolean);
   const clock = parseTime(s);
   if (/\b\d{1,2}:\d{2}\b/.test(s) && !clock) return null;
-  return { date: candidates[0], time: clock || "" };
+  const offsets = {
+    EST: "-05:00",
+    EDT: "-04:00",
+    PST: "-08:00",
+    PDT: "-07:00",
+    UTC: "+00:00",
+    GMT: "+00:00",
+  };
+  const labels = [
+    ...new Set(
+      (s.match(/\b(?:EST|EDT|PST|PDT|UTC|GMT)\b/gi) || []).map((x) =>
+        x.toUpperCase(),
+      ),
+    ),
+  ];
+  if (labels.length > 1) return null;
+  const local = candidates
+    .map((date) => {
+      if (!clock || !labels.length) return { date, time: clock || "" };
+      const instant = new Date(date + "T" + clock + ":00" + offsets[labels[0]]);
+      const parts = Object.fromEntries(
+        new Intl.DateTimeFormat("en-CA", {
+          timeZone: cfg.zone || "America/Toronto",
+          year: "numeric",
+          month: "2-digit",
+          day: "2-digit",
+          hour: "2-digit",
+          minute: "2-digit",
+          hourCycle: "h23",
+        })
+          .formatToParts(instant)
+          .map((p) => [p.type, p.value]),
+      );
+      return {
+        date: parts.year + "-" + parts.month + "-" + parts.day,
+        time: parts.hour + ":" + parts.minute,
+      };
+    })
+    .filter(
+      (p) =>
+        (release || p.date >= cfg.start) && (closing || p.date <= cfg.finish),
+    );
+  return local.length === 1 ? local[0] : null;
 }
 function parseTime(s) {
   const m = String(s || "").match(
@@ -539,6 +591,7 @@ export function parsePage(page, cfg, source) {
       /^(closes?(?: date)?|end date|available until)( (?:and|&) time)?$/i,
     ]);
     const ti = field(h, [/^(?:due|deadline) time$/i]);
+    const closeTime = field(h, [/^(?:closing|closes?|end) time$/i]);
     const ai = field(h, [
       /^(assigned|release|open|opens|start|available|available from|posted)( date|s)?$/i,
     ]);
@@ -568,6 +621,18 @@ export function parsePage(page, cfg, source) {
         continue;
       const type = kind(title, source, quizList);
       if (type === "Syllabus") continue;
+      const closing =
+        ciClose >= 0
+          ? parseDate(
+              [cell(row, ciClose), cell(row, closeTime)]
+                .filter(Boolean)
+                .join(" "),
+              cfg,
+              confirmed === true,
+              false,
+              true,
+            )
+          : null;
       out.push({
         course: c,
         title,
@@ -577,10 +642,8 @@ export function parsePage(page, cfg, source) {
         date: due.date,
         time: due.time,
         assigned: release?.date,
-        closingDate:
-          ciClose >= 0
-            ? parseDate(cell(row, ciClose), cfg, confirmed === true)?.date
-            : undefined,
+        closingDate: closing?.date,
+        closingTime: closing?.time,
         url: safeLink(row[ni]?.href, source),
       });
     }
@@ -605,9 +668,14 @@ export function parsePage(page, cfg, source) {
         title: m[1].trim(),
         due: m[2]
           .trim()
-          .split(/\b(?:Closes?|Available until|End Date)\s*[:–-]?/i)[0],
+          .split(
+            /\b(?:Closes?(?: on)?|Closing date|Available until|End Date|Release(?: date)?|Available from|Opens?)\s*[:–-]?/i,
+          )[0],
         closing: line.match(
-          /\b(?:Closes?(?: on)?|Available until|End Date)\s*[:–-]?\s*([^\r\n]+)/i,
+          /\b(?:Closes?(?: on)?|Closing date|Available until|End Date)\s*[:–-]?\s*([^\r\n]+)/i,
+        )?.[1],
+        release: line.match(
+          /\b(?:Release(?: date)?|Available from|Opens?)\s*[:–-]?\s*([^\r\n]+)/i,
         )?.[1],
       });
   }
@@ -626,6 +694,9 @@ export function parsePage(page, cfg, source) {
       const release = card.release
         ? parseDate(card.release, cfg, confirmed === true, true)
         : null;
+      const closing = card.closing
+        ? parseDate(card.closing, cfg, confirmed === true, false, true)
+        : null;
       out.push({
         course: c,
         title,
@@ -637,12 +708,8 @@ export function parsePage(page, cfg, source) {
         assigned:
           release && release.date <= due.date ? release.date : undefined,
         available: card.available === true || undefined,
-        closingDate: card.closing
-          ? parseDate(card.closing, cfg, confirmed === true)?.date
-          : undefined,
-        closingTime: card.closing
-          ? parseDate(card.closing, cfg, confirmed === true)?.time
-          : undefined,
+        closingDate: closing?.date,
+        closingTime: closing?.time,
         url: safeLink(card.href, source),
       });
     }
@@ -673,9 +740,7 @@ export function parsePage(page, cfg, source) {
       row.course,
       row.type,
       row.sourceId,
-      row.date,
-      row.time,
-      row.end,
+      observationKey(row),
       row.url,
       row.room,
     ]);
@@ -683,9 +748,20 @@ export function parsePage(page, cfg, source) {
     unique.set(id, {
       ...old,
       ...row,
-      ...(old?.available || row.available ? { available: true } : {}),
-      ...(old?.assigned && !row.assigned ? { assigned: old.assigned } : {}),
+      ...observedMetadata(old, row),
     });
   }
-  return [...unique.values()];
+  const observedDay = new Intl.DateTimeFormat("sv-SE", {
+    timeZone: cfg.zone || "America/Toronto",
+  }).format(new Date());
+  return [...unique.values()].map((row) =>
+    portalRecord({
+      ...row,
+      ...(row.available === true
+        ? {
+            availableSince: observedDay,
+          }
+        : {}),
+    }),
+  );
 }

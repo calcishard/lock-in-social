@@ -1,3 +1,4 @@
+import { observationKey, observedMetadata } from "./record-contract.js";
 import { courseCandidates, courseNumberPattern } from "./course-code.js";
 import {
   sources,
@@ -50,6 +51,7 @@ const get = async () =>
     "theme",
     "scope",
     "pendingBatches",
+    "rejectedScans",
     "scanOffsets",
     "configVersion",
     "enabledSources",
@@ -80,6 +82,7 @@ async function clearPairing(message, expected) {
     "theme",
     "scope",
     "pendingBatches",
+    "rejectedScans",
     "scanOffsets",
     "configVersion",
     "enabledSources",
@@ -240,12 +243,19 @@ async function refreshTheme(tab, paired) {
       const latest = await get();
       if (latest.handle === saved.handle && latest.device === saved.device)
         await set({
-          results: info.payload.receipts.map((r) => ({
-            ...latest.results?.find((x) => x.source === r.source),
-            ...r,
-            pending: r.pending,
-            incomplete: r.coverage?.complete === false,
-          })),
+          results: [
+            ...(latest.results || []).filter(
+              (r) => latest.rejectedScans?.[r.source],
+            ),
+            ...info.payload.receipts
+              .filter((r) => !latest.rejectedScans?.[r.source])
+              .map((r) => ({
+                ...latest.results?.find((x) => x.source === r.source),
+                ...r,
+                pending: r.pending,
+                incomplete: r.coverage?.complete === false,
+              })),
+          ],
         });
     }
   }
@@ -413,9 +423,24 @@ async function recoverTemporary() {
 }
 async function revisit(urls, source, seen, deadline, cancelled) {
   const pages = [];
-  for (const url of urls.slice(0, 16)) {
-    if (cancelled() || Date.now() >= deadline) break;
-    if (seen.has(url) || sourceFor(url) !== source) continue;
+  const targets = urls.filter(
+    (url) => !seen.has(url) && sourceFor(url) === source,
+  );
+  if (targets.length > 16)
+    pages.push({
+      status: "unavailable",
+      failure: "scan_limit",
+      coverageReasons: ["revisit navigation cap"],
+    });
+  for (const url of targets.slice(0, 16)) {
+    if (cancelled() || Date.now() >= deadline) {
+      pages.push({
+        status: "unavailable",
+        failure: "scan_limit",
+        coverageReasons: ["revisit interrupted"],
+      });
+      break;
+    }
     const created = await openTemporary(url);
     try {
       const tab = await tabComplete(created.id);
@@ -577,6 +602,7 @@ async function followChildsMath(pages, cfg, deadline, cancelled) {
       pages.push(page);
       const followed = new Set();
       const links = [];
+      let navigationComplete = false;
       for (let n = 0; n < 8 && !cancelled() && Date.now() < deadline; n++) {
         // The collector only exposes the ordinary Course Information and
         // Important Dates navigation links. Prioritize the latter if present.
@@ -604,7 +630,10 @@ async function followChildsMath(pages, cfg, deadline, cancelled) {
               Number(/^Important Dates$/i.test(b.title)) -
               Number(/^Important Dates$/i.test(a.title)),
           )[0];
-        if (!link) break;
+        if (!link) {
+          navigationComplete = true;
+          break;
+        }
         followed.add(link.href);
         // Preserve tab context (the original code opened a new tab here).
         // The URL is an observed portal link, not an inferred endpoint.
@@ -645,6 +674,12 @@ async function followChildsMath(pages, cfg, deadline, cancelled) {
           attemptedDateList: true,
         });
       }
+      if (!navigationComplete)
+        pages.push({
+          status: "unavailable",
+          failure: "scan_limit",
+          coverageReasons: ["ChildsMath navigation incomplete"],
+        });
     } finally {
       await closeTemporary(created.id);
     }
@@ -868,7 +903,16 @@ export async function followPortal(
       .filter((next) => !visited.has(visitKey(next.href)))
       .map((next) => visitKey(next.href)),
   ).size;
-  if (remaining) pages.push({ status: "unavailable", failure: "scan_limit" });
+  if (remaining)
+    pages.push({
+      status: "unavailable",
+      failure: "scan_limit",
+      coverageReasons: [
+        visits >= cap
+          ? "Avenue navigation cap"
+          : "Avenue navigation interrupted",
+      ],
+    });
   cfg.scanProgress = {
     eligible: visits + remaining,
     attempted: visits,
@@ -888,19 +932,12 @@ function combine(pages, cfg, source) {
       i.course,
       i.type,
       i.sourceId,
-      i.date,
-      i.time,
-      i.end,
+      observationKey(i),
       i.room,
       i.url,
     ]);
     const old = unique.get(key);
-    unique.set(key, {
-      ...old,
-      ...i,
-      ...(old?.available || i.available ? { available: true } : {}),
-      ...(old?.assigned && !i.assigned ? { assigned: old.assigned } : {}),
-    });
+    unique.set(key, { ...old, ...i, ...observedMetadata(old, i) });
   }
   items = [...unique.values()];
   const outcome = visible.length
@@ -982,6 +1019,7 @@ async function sync(manual) {
         remembered: {},
         results: [],
         pendingBatches: {},
+        rejectedScans: {},
         scanOffsets: {},
         nextRetry: {},
       });
@@ -989,6 +1027,7 @@ async function sync(manual) {
     } else if (saved.configVersion !== cfg.syncConfigVersion) {
       await set({
         configVersion: cfg.syncConfigVersion,
+        rejectedScans: {},
         last: {},
         remembered: {},
         scanOffsets: {},
@@ -999,6 +1038,7 @@ async function sync(manual) {
     const due = ["Mosaic", "Avenue", "ChildsMath"].filter(
       (s) =>
         saved.enabledSources?.[s] !== false &&
+        (manual || !saved.rejectedScans?.[s]) &&
         (saved.pendingBatches?.[s]?.length ||
           manual ||
           (now >= (saved.nextRetry?.[s] || 0) &&
@@ -1037,19 +1077,36 @@ async function sync(manual) {
         }
         if (cancelled()) throw Error("Sync cancelled");
         if (!res.ok) {
-          if (
+          const message =
+            res.payload?.message ||
+            "Batch upload rejected (" + res.status + ")";
+          const obsolete =
             res.status === 409 &&
-            /semester changed|sync configuration changed|scan discarded/i.test(
-              res.payload?.message || "",
-            )
-          ) {
+            /semester changed|sync configuration changed|scan discarded|scan superseded/i.test(
+              message,
+            ) &&
+            !/authorization expired/i.test(message);
+          const permanent =
+            [400, 413, 415, 422, 426].includes(res.status) ||
+            (res.status === 409 && /unexpected batch sequence/i.test(message));
+          if (obsolete || permanent) {
             const live = await get();
             await set({
               pendingBatches: { ...live.pendingBatches, [source]: [] },
+              ...(permanent
+                ? {
+                    rejectedScans: { ...live.rejectedScans, [source]: message },
+                  }
+                : {}),
             });
           }
           throw Error(
-            res.payload?.message || "Batch not acknowledged; will retry.",
+            message +
+              (permanent
+                ? ". Automatic retry paused. If needed, discard the incomplete scan in Lock In, narrow the scan and use Sync now."
+                : obsolete
+                  ? ""
+                  : "; will retry."),
           );
         }
         receipt = res.payload?.receipts?.find((r) => r.source === source);
@@ -1072,6 +1129,10 @@ async function sync(manual) {
           },
         });
       }
+      const live = await get();
+      const rejectedScans = { ...live.rejectedScans };
+      delete rejectedScans[source];
+      await set({ rejectedScans });
       return receipt;
     }
     async function refreshConfig(receipt) {
@@ -1336,7 +1397,10 @@ async function sync(manual) {
         ];
         const coverage = {
           complete: reasons.length === 0,
-          reasons,
+          reasons:
+            reasons.length > 32
+              ? [...reasons.slice(0, 31), "additional coverage warnings"]
+              : reasons,
           rows: report.items.length,
           courses: report.courses.length,
           eligiblePages: cfg.scanProgress?.eligible ?? pages.length,
@@ -1452,6 +1516,17 @@ async function sync(manual) {
               held: 0,
               skipped: 0,
               at: new Date().toISOString(),
+              incomplete: true,
+              coverage: {
+                complete: false,
+                reasons: [
+                  current.rejectedScans?.[source]
+                    ? "upload permanently rejected"
+                    : "upload or navigation interrupted",
+                ],
+                rows: 0,
+                courses: 0,
+              },
               detail:
                 e instanceof Error ? e.message : "Could not check this source.",
             },
@@ -1467,7 +1542,7 @@ async function sync(manual) {
         : (total
             ? total + " new or updated records saved."
             : "Check complete. See each portal's status below.") +
-          (errors.length ? " Retry: " + errors.join(", ") + "." : ""),
+          (errors.length ? " Review: " + errors.join(", ") + "." : ""),
       activeSource: "",
     });
     return await get();

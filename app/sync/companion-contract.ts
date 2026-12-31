@@ -4,6 +4,7 @@ import type { CourseRecord } from "./imports";
 import { courseKey } from "./exclusions";
 
 export const protocol = 2;
+export const replayLedgerVersion = 1;
 export type Coverage = {
   complete: boolean;
   reasons: string[];
@@ -22,6 +23,12 @@ export type SourceState = {
   lastUsable?: Attempt;
   lastConfirmedAt?: string;
   lastReceipt?: Receipt;
+  // Term-scoped ordered tombstones, with recent final receipts for exact retries.
+  // Never evict an ID while its semester/config can still accept reports.
+  scanHistory?: {
+    ids: string[];
+    recent: { id: string; device: string; digest: string; receipt: Receipt }[];
+  };
   scan?: {
     id: string;
     device: string;
@@ -62,11 +69,30 @@ export const stableCourseId = (data: Data, code: string) =>
   termScope(data) + ":" + courseKey(code);
 
 export function initializeContract(data: Data): Data & Scope {
-  if (data.semesterId && data.syncConfigVersion) return data as Data & Scope;
+  if (data.semesterId && data.syncConfigVersion) {
+    if (data.companionReplayVersion === replayLedgerVersion)
+      return data as Data & Scope;
+    // Pre-ledger snapshots cannot identify scans already superseded before
+    // deployment. Fence their old uploads once, without resetting the term.
+    const syncConfigVersion = data.syncConfigVersion + 1;
+    const draft = data.companionDraft;
+    return {
+      ...data,
+      semesterId: data.semesterId,
+      syncConfigVersion,
+      companionReplayVersion: replayLedgerVersion,
+      companionDraft:
+        draft?.term === data.semesterId &&
+        draft.configVersion === data.syncConfigVersion
+          ? { ...draft, id: crypto.randomUUID(), configVersion: syncConfigVersion }
+          : draft,
+    };
+  }
   const next: Data & Scope = {
     ...data,
     semesterId: crypto.randomUUID(),
     syncConfigVersion: 1,
+    companionReplayVersion: replayLedgerVersion,
     portalTerm: data.portalTerm || defaultPortalTerm(data.start),
     companionSources: {},
   };

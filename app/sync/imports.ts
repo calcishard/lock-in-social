@@ -191,6 +191,7 @@ export type CourseRecord = {
   time?: string;
   assigned?: string;
   available?: boolean;
+  availableSince?: string;
   closingDate?: string;
   closingTime?: string;
   schedulePattern?: boolean;
@@ -233,6 +234,17 @@ export function normalize(x: CourseRecord, data: Data) {
   if (x.assigned && (!validDate(x.assigned) || (d && x.assigned > d)))
     throw Error("Invalid release date");
   const assigned = x.assigned && validDate(x.assigned) ? x.assigned : "";
+  const today = todayISO(data.zone);
+  if (
+    x.availableSince &&
+    (!validDate(x.availableSince) || x.availableSince > today)
+  )
+    throw Error("Invalid availability observation");
+  if (
+    (x.closingDate && !validDate(x.closingDate)) ||
+    (x.closingTime && !x.closingDate)
+  )
+    throw Error("Invalid closing date");
   return {
     ...newItem(type, c, todayISO(data.zone)),
     id: crypto.randomUUID(),
@@ -244,7 +256,9 @@ export function normalize(x: CourseRecord, data: Data) {
     sourceKey: x.assigned || "",
     releaseOrigin: x.assigned ? "portal" : "unknown",
     firstSeen: todayISO(data.zone),
-    ...(x.available === true ? { availableSince: todayISO(data.zone) } : {}),
+    ...(x.availableSince || x.available === true
+      ? { availableSince: x.availableSince || today }
+      : {}),
     ...(x.closingDate && validDate(x.closingDate)
       ? { closingDate: x.closingDate, closingTime: x.closingTime || "" }
       : {}),

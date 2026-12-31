@@ -3,6 +3,7 @@ import { empty, type Data } from "@/app/model";
 import {
   initializeContract,
   configSignature,
+  replayLedgerVersion,
   stableCourseId,
 } from "@/app/sync/companion-contract";
 import { valid } from "@/app/planner/validation";
@@ -109,7 +110,12 @@ export async function load(
     .from(semester)
     .where(eq(semester.owner, id));
   const data: Data = row ? JSON.parse(row.payload) : structuredClone(empty);
-  if (row && (!data.semesterId || !data.syncConfigVersion)) {
+  if (
+    row &&
+    (!data.semesterId ||
+      !data.syncConfigVersion ||
+      data.companionReplayVersion !== replayLedgerVersion)
+  ) {
     const migrated = initializeContract(data);
     const [saved] = await getDb()
       .update(semester)
@@ -133,7 +139,7 @@ export async function loadPlanner(id: string) {
   const companionSources = Object.fromEntries(
     Object.entries(data.companionSources || {}).map(([source, status]) => [
       source,
-      { ...status, scan: undefined },
+      { ...status, scan: undefined, scanHistory: undefined },
     ]),
   );
   return {
@@ -206,6 +212,7 @@ export async function write(
     Object.assign(data, initialized);
   } else {
     data.semesterId = previous.data.semesterId;
+    data.companionReplayVersion = previous.data.companionReplayVersion;
     data.portalTerm = data.portalTerm || previous.data.portalTerm;
     data.courseIds = data.courses.map(
       (c, i) =>

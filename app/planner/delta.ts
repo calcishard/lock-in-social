@@ -10,6 +10,7 @@ const settings = [
   "school",
   "term",
   "portalTerm",
+  "nonTeachingDates",
   "zone",
   "goal",
   "start",

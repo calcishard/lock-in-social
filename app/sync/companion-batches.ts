@@ -1,3 +1,4 @@
+import { portalRecord } from "@/extension/record-contract";
 import { createHash } from "node:crypto";
 import type { Data } from "@/app/model";
 import {
@@ -61,7 +62,12 @@ export function acceptBatch(data: Data, device: string, batch: Batch) {
       (n) =>
         n !== undefined && (!Number.isSafeInteger(n) || n < 0 || n > 10000),
     ) ||
-    (coverage.complete && (coverage.reasons.length || coverage.remainingPages))
+    (coverage.complete &&
+      (coverage.reasons.length ||
+        coverage.remainingPages ||
+        (coverage.eligiblePages !== undefined &&
+          coverage.attemptedPages !== undefined &&
+          coverage.eligiblePages > coverage.attemptedPages)))
   )
     throw Error("Invalid coverage");
   const old = sourceState(data, source);
@@ -72,22 +78,47 @@ export function acceptBatch(data: Data, device: string, batch: Batch) {
     old.scan?.id === batch.scanId && old.scan.device === device
       ? old.scan
       : undefined;
-  if (same && batch.sequence < same.next) {
-    const ack = same.acks[batch.sequence];
-    if (!ack || ack.digest !== digest) throw Error("Batch replay mismatch");
-    return { data, receipt: ack.receipt, changed: false };
-  }
-  assertScope(data, batch);
   if (
     same &&
     !same.report &&
     old.lastReceipt?.coverage?.reasons.includes("scan discarded by user")
   )
     throw Error("scan discarded");
+  if (same && batch.sequence < same.next) {
+    const ack = same.acks[batch.sequence];
+    if (!ack || ack.digest !== digest) throw Error("Batch replay mismatch");
+    return { data, receipt: ack.receipt, changed: false };
+  }
+  const archived = old.scanHistory;
+  if (!same && old.scan?.id === batch.scanId)
+    throw Error("Batch replay mismatch");
+  if (archived?.ids.includes(batch.scanId)) {
+    const ack = archived.recent.find((x) => x.id === batch.scanId);
+    if (ack && ack.device === device && ack.digest === digest)
+      return { data, receipt: ack.receipt, changed: false };
+    // Old acknowledgements are compacted, but their IDs are never forgotten.
+    throw Error("scan superseded");
+  }
+  assertScope(data, batch);
   if ((same?.next || 0) !== batch.sequence || (same && !same.report))
     throw Error("Unexpected batch sequence");
   if (!same && old.scan?.report && old.scan.version === batch.syncConfigVersion)
     throw Error("Finish previous scan before starting a new scan");
+  let scanHistory = archived;
+  if (!same && old.scan) {
+    const ids = [...(archived?.ids || []), old.scan.id];
+    if (ids.length > 30000) throw Error("Scan history storage limit reached");
+    const final = old.scan.acks.at(-1);
+    scanHistory = {
+      ids,
+      recent: [
+        ...(archived?.recent || []),
+        ...(final?.receipt.final
+          ? [{ id: old.scan.id, device: old.scan.device, ...final }]
+          : []),
+      ].slice(-6),
+    };
+  }
   const report: Report = {
     source,
     outcome,
@@ -95,34 +126,8 @@ export function acceptBatch(data: Data, device: string, batch: Batch) {
       ...(same?.report?.items || []),
       ...items.map((row) => {
         try {
-          if (!row || typeof row !== "object") throw Error("Invalid row");
-          const limits = {
-            course: 40,
-            title: 160,
-            type: 40,
-            sourceId: 100,
-            date: 10,
-            time: 5,
-            end: 5,
-            assigned: 10,
-            room: 100,
-            url: 2048,
-          } as const;
-          const entries = Object.entries(limits).flatMap(([k, n]) => {
-            const value = row[k as keyof typeof limits];
-            if (value === undefined) return [];
-            if (typeof value !== "string" || value.length > n)
-              throw Error("Invalid field");
-            return [[k, value]];
-          });
-          const clean = Object.fromEntries(entries) as Report["items"][number];
+          const clean = portalRecord(row);
           if (clean.url) clean.url = stableLink(clean.url, source);
-          clean.identityConfidence =
-            row.identityConfidence === "text"
-              ? "text"
-              : row.identityConfidence === "portal"
-                ? "portal"
-                : undefined;
           return clean;
         } catch {
           return { course: "", title: "", type: "", sourceId: "invalid" };
@@ -186,6 +191,7 @@ export function acceptBatch(data: Data, device: string, batch: Batch) {
         [source]: {
           ...state,
           lastReceipt: receipt,
+          scanHistory,
           currentAttempt: { outcome, at: receipt.at, coverage: effective },
           scan: {
             id: batch.scanId,

@@ -528,17 +528,24 @@ export async function collectVisible(
       if (!heading || !visible(heading)) continue;
       // Require an explicit labelled due date in a compact card, not arbitrary page text.
       const s = text(e, 600);
-      const due = s.match(
-        /\b(?:Due(?: date)?(?: on)?|Deadline)\s*[:–-]?\s*((?:(?:Mon(?:day)?|Tue(?:sday)?|Wed(?:nesday)?|Thu(?:rsday)?|Fri(?:day)?|Sat(?:urday)?|Sun(?:day)?),?\s+)?(?:[A-Za-z]{3,9}\.?\s+\d{1,2}(?:,?\s+20\d{2})?|\d{1,2}(?:st|nd|rd|th)?\s+[A-Za-z]{3,9}\.?(?:,?\s+20\d{2})?|20\d{2}[-/]\d{1,2}[-/]\d{1,2})(?:\s+(?:at\s+)?\d{1,2}:\d{2}\s*(?:AM|PM)?)?)/i,
-      );
+      const dateValue =
+        /((?:(?:Mon(?:day)?|Tue(?:sday)?|Wed(?:nesday)?|Thu(?:rsday)?|Fri(?:day)?|Sat(?:urday)?|Sun(?:day)?),?\s+)?(?:[A-Za-z]{3,9}\.?\s+\d{1,2}(?:st|nd|rd|th)?(?:,?\s+20\d{2})?|\d{1,2}(?:st|nd|rd|th)?\s+[A-Za-z]{3,9}\.?(?:,?\s+20\d{2})?|20\d{2}[-/]\d{1,2}[-/]\d{1,2})(?:\s+(?:at\s+)?\d{1,2}:\d{2}\s*(?:AM|PM)?)?(?:\s*\(?(?:EST|EDT|PST|PDT|UTC|GMT)\)?)?)/i
+          .source;
+      const labelledDate = (label) =>
+        s.match(
+          new RegExp("\\b(?:" + label + ")\\s*[:–-]?\\s*" + dateValue, "i"),
+        )?.[1];
+      const due = labelledDate("Due(?: date)?(?: on)?|Deadline");
       if (!due) continue;
-      const release = s.match(
-        /\b(?:Release(?: date)?|Available from|Opens?)\s*[:–-]?\s*((?:(?:Mon(?:day)?|Tue(?:sday)?|Wed(?:nesday)?|Thu(?:rsday)?|Fri(?:day)?|Sat(?:urday)?|Sun(?:day)?),?\s+)?(?:[A-Za-z]{3,9}\.?\s+\d{1,2}(?:,?\s+20\d{2})?|\d{1,2}(?:st|nd|rd|th)?\s+[A-Za-z]{3,9}\.?(?:,?\s+20\d{2})?|20\d{2}[-/]\d{1,2}[-/]\d{1,2}))/i,
+      const release = labelledDate("Release(?: date)?|Available from|Opens?");
+      const closing = labelledDate(
+        "Closes?(?: on)?|Closing date|Available until|End date",
       );
       cards.push({
         title: text(heading, 160),
-        due: due[1],
-        release: release?.[1],
+        due,
+        release,
+        closing,
         course: text(e.querySelector("[data-course-name],.course-name"), 100),
         href: safeHref(heading) || linkOf(heading),
       });
@@ -549,6 +556,7 @@ export async function collectVisible(
     let panel = null;
     let completeContent = false;
     const indexLinks = new Map();
+    const indexTopics = new Set();
     const classic = /\/d2l\/le\/content\//.test(path);
     const controls = () =>
       all(
@@ -615,6 +623,9 @@ export async function collectVisible(
         ) || null
       );
     }
+    const busy = (target) =>
+      target.getAttribute?.("aria-busy") === "true" ||
+      !!target.querySelector?.('[aria-busy="true"],[role="progressbar"]');
     async function settle(previous = null) {
       let last = "",
         stable = 0;
@@ -627,11 +638,58 @@ export async function collectVisible(
           signature &&
           signature !== previous &&
           signature === last &&
-          !target.querySelector?.('[aria-busy="true"],[role="progressbar"]')
+          !busy(target)
         ) {
           if (++stable >= 2) return target;
         } else stable = 0;
         last = signature;
+        await pause(80);
+      }
+      return null;
+    }
+    function collectIndex(target) {
+      for (const link of target.querySelectorAll("a[href]")) {
+        const id = topicKey(link);
+        if (id) {
+          const href = safeHref(link),
+            title = text(link, 160);
+          if (
+            href &&
+            title &&
+            !/\b(?:submit|start attempt|take quiz)\b/i.test(title)
+          ) {
+            indexTopics.add(id);
+            indexLinks.set(JSON.stringify([id, title]), { href, title });
+          }
+        }
+      }
+    }
+    async function pagination() {
+      let terminal = 0,
+        previous = "";
+      for (let poll = 0; poll < 25; poll++) {
+        roots = shadowRoots();
+        const target = targetPanel();
+        const signature = target ? topics(target) : "";
+        if (target && signature && !busy(target)) {
+          collectIndex(target);
+          const more = [
+            ...target.querySelectorAll('button,[role="button"],d2l-button'),
+          ].find((e) => visible(e) && /^Load More$/i.test(text(e, 80)));
+          if (more) {
+            terminal = 0;
+            if (
+              !more.disabled &&
+              !more.hasAttribute?.("disabled") &&
+              more.getAttribute?.("aria-disabled") !== "true" &&
+              more.getAttribute?.("aria-busy") !== "true"
+            )
+              return { target, more, terminal: false };
+          } else if (signature === previous) {
+            if (++terminal >= 4) return { target, more: null, terminal: true };
+          } else terminal = 0;
+        } else terminal = 0;
+        previous = signature;
         await pause(80);
       }
       return null;
@@ -641,40 +699,31 @@ export async function collectVisible(
       panel = await settle();
       if (panel) {
         for (let clicks = 0; clicks < 30; clicks++) {
-          for (const link of panel.querySelectorAll("a[href]")) {
-            const id = topicKey(link);
-            if (id && !indexLinks.has(id)) {
-              const href = safeHref(link),
-                title = text(link, 160);
-              if (
-                href &&
-                title &&
-                !/\b(?:submit|start attempt|take quiz)\b/i.test(title)
-              )
-                indexLinks.set(id, { href, title });
-            }
+          collectIndex(panel);
+          const state = await pagination();
+          if (!state) {
+            coverageReasons.push(
+              "content pagination terminal state not verified",
+            );
+            break;
           }
-          const more = [
-            ...panel.querySelectorAll('button,[role="button"],d2l-button'),
-          ].find(
-            (e) =>
-              visible(e) &&
-              /^Load More$/i.test(text(e, 80)) &&
-              !e.disabled &&
-              e.getAttribute?.("aria-disabled") !== "true",
-          );
-          if (!more) {
+          panel = state.target;
+          if (state.terminal) {
             completeContent = true;
             break;
           }
+          const more = state.more;
           const before = topics(panel);
           more.click();
           const next = await settle(before);
-          if (!next) break;
+          if (!next) {
+            coverageReasons.push("content pagination did not settle");
+            break;
+          }
           const newIds = [...next.querySelectorAll("a[href]")]
             .map(topicKey)
             .filter(Boolean);
-          if (!newIds.some((id) => !indexLinks.has(id))) break;
+          if (!newIds.some((id) => !indexTopics.has(id))) break;
           panel = next;
         }
       }
@@ -688,7 +737,9 @@ export async function collectVisible(
     const links = panel
       ? [...panel.querySelectorAll("a[href]")].filter(visible)
       : all("a[href]");
-    materials.push(...indexLinks.values());
+    materials.push(
+      ...cap([...indexLinks.values()], 10000, "content index cap"),
+    );
     // Modern Lessons renders the visible topic tree in a same-origin iframe.
     // Read only its ordinary topic links, not embedded documents or assessments.
     if (owner && /^\/d2l\/le\/lessons\/\d+(?:\/units\/\d+)?\/?$/.test(path)) {
@@ -718,7 +769,7 @@ export async function collectVisible(
         /^\/d2l\/le\/(?:content\/(\d+)\/viewContent\/\d+\/View|lessons\/(\d+)\/topics\/\d+)\/?$/i,
       );
       if (topic && (topic[1] || topic[2]) === owner)
-        if (!materials.some((m) => m.href === url))
+        if (!materials.some((m) => m.href === url && m.title === name))
           materials.push({ title: name, href: url });
     }
   }

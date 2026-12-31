@@ -93,7 +93,10 @@ export async function GET(req: Request) {
     portalStart: portalStart(config.data),
     sources: Object.fromEntries(
       Object.entries(config.data.companionSources || {}).map(
-        ([source, status]) => [source, { ...status, scan: undefined }],
+        ([source, status]) => [
+          source,
+          { ...status, scan: undefined, scanHistory: undefined },
+        ],
       ),
     ),
     handle: me.handle,
@@ -279,13 +282,25 @@ export async function POST(req: Request) {
   } catch (e) {
     const message =
       e instanceof Error ? e.message : "Could not import records.";
+    if (
+      /changed|sequence|previous scan|scan discarded|scan superseded/i.test(
+        message,
+      )
+    )
+      return json({ message }, 409);
+    if (/limit reached/i.test(message)) return json({ message }, 413);
+    if (
+      /^(Invalid batch|Invalid report|Invalid coverage|Batch replay mismatch|Scan metadata changed|Incomplete batch counts|Please check the planner details|Resolve outstanding date changes)/i.test(
+        message,
+      )
+    )
+      return json({ message }, 400);
     return json(
-      { message },
-      /changed|sequence|previous scan|scan discarded/i.test(message)
-        ? 409
-        : /limit/i.test(message)
-          ? 413
-          : 400,
+      {
+        message:
+          "Planner storage temporarily unavailable. Retry synchronization.",
+      },
+      503,
     );
   }
 }

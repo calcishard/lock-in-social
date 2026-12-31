@@ -449,3 +449,103 @@ test("nine ChildsMath course listings can all be visited and interrupted scans r
     Reflect.deleteProperty(globalThis, "chrome");
   }
 });
+
+test("05 Avenue navigation cap leaves an explicit incomplete-coverage reason", async () => {
+  const { followPortal } = await import("../extension/worker.js");
+  const base = "https://avenue.cllmcmaster.ca";
+  const codes = Array.from(
+    { length: 17 },
+    (_, i) => "MATH 1" + String.fromCharCode(65 + i) + "A3",
+  );
+  const cfg = {
+    courses: codes,
+    start: "2027-01-04",
+    finish: "2027-04-22",
+    discover: true,
+  };
+  const roster = {
+    status: "visible",
+    pageKind: "roster",
+    title: "McMaster",
+    headings: [],
+    navigation: codes.map((code, i) => ({
+      title: code + " Winter 2027",
+      href: base + "/d2l/home/" + (100 + i),
+      courseHome: true,
+    })),
+  };
+  const tabs = new Map<number, string>();
+  let id = 0;
+  Object.defineProperty(globalThis, "chrome", {
+    configurable: true,
+    value: {
+      storage: { local: { get: async () => ({}), set: async () => {} } },
+      tabs: {
+        async create({ url }: { url: string }) {
+          tabs.set(++id, url);
+          return { id };
+        },
+        async get(id: number) {
+          return { id, url: tabs.get(id), status: "complete", active: false };
+        },
+        async remove(id: number) {
+          tabs.delete(id);
+        },
+      },
+      scripting: {
+        async executeScript({ target }: { target: { tabId: number } }) {
+          const u = new URL(tabs.get(target.tabId)!);
+          const org = Number(
+            u.searchParams.get("ou") || u.pathname.match(/\d+/g)?.at(-1),
+          );
+          const c = codes[org - 100];
+          const dates = u.pathname.includes("/lms/");
+          return [
+            {
+              result: {
+                status: "visible",
+                pageKind: dates ? "dates" : "content",
+                title: dates ? "Assignments - " + c : "Content",
+                headings: [],
+                datedLines: dates
+                  ? ["Assignment 1\nDue on Jan 15, 2027 11:59 PM"]
+                  : [],
+                materials: dates
+                  ? []
+                  : [
+                      {
+                        title: "Slides",
+                        href:
+                          base +
+                          "/d2l/le/content/" +
+                          org +
+                          "/viewContent/1/View",
+                      },
+                    ],
+                navigation: [],
+                coverageReasons: [],
+              },
+            },
+          ];
+        },
+      },
+    },
+  });
+  try {
+    const pages: (
+      | typeof roster
+      | { status: string; failure: string; coverageReasons: string[] }
+    )[] = [roster];
+    await followPortal(pages, cfg, "Avenue", new Set(), Date.now() + 10000);
+    assert.ok(
+      pages.some(
+        (p) =>
+          "coverageReasons" in p &&
+          p.coverageReasons.includes("Avenue navigation cap"),
+      ),
+    );
+    assert.equal(tabs.size, 0);
+  } finally {
+    Reflect.deleteProperty(globalThis, "chrome");
+  }
+});

@@ -1,9 +1,10 @@
+import { excludedCourse } from "./exclusions";
 import { localTime, todayISO } from "@/app/dates";
 import { newItem, type Data, type Item } from "@/app/model";
 import { findCourse, classify } from "./imports";
 import { merge } from "./merge";
 
-type Cancellation = { uid: string; occurrence?: string };
+type Cancellation = { uid: string; occurrence?: string; course?: number };
 export type CalendarResult = { items: Item[]; cancellations: Cancellation[] };
 const cancelled = (
   component: InstanceType<typeof import("ical.js").default.Component>,
@@ -106,8 +107,24 @@ export async function parseCalendarResult(
       if (masters.length > 1)
         throw Error("Calendar has conflicting masters for one UID.");
       const master = masters[0];
+      const owner = (component: InstanceType<typeof ICAL.Component>) => {
+        const title = String(
+          component.getFirstPropertyValue("summary") ||
+            master?.getFirstPropertyValue("summary") ||
+            "",
+        );
+        const description = String(
+          component.getFirstPropertyValue("description") || "",
+        ).slice(0, 320);
+        const course = findCourse(
+          title,
+          data.courses,
+          findCourse(description, data.courses, c),
+        );
+        return course >= 0 ? course : undefined;
+      };
       if (master && cancelled(master)) {
-        cancellations.push({ uid });
+        cancellations.push({ uid, course: owner(master) });
         continue;
       }
       const baseZone = master ? tz(master, "dtstart") : "";
@@ -127,7 +144,12 @@ export async function parseCalendarResult(
         if (exceptions.has(key))
           throw Error("Calendar has conflicting occurrence exceptions.");
         exceptions.set(key, component);
-        if (cancelled(component)) cancellations.push({ uid, occurrence: key });
+        if (cancelled(component))
+          cancellations.push({
+            uid,
+            occurrence: key,
+            course: owner(component),
+          });
       }
       // Do not allow ICAL.Event's automatic parent exception association;
       // only this UID's explicitly keyed exceptions may override the series.
@@ -170,12 +192,18 @@ export async function parseCalendarResult(
           endAt,
           tz(component, "dtend") || tz(component, "dtstart") || baseZone,
         ).time;
-        if (
-          date < data.start ||
-          date > data.finish ||
-          (asClass && (!time || !end || end <= time))
-        )
+        if (date < data.start || date > data.finish) {
+          // A moved exception is proof that its original in-term slot no
+          // longer exists, even if the new date is outside the import range.
+          if (
+            component.hasProperty("recurrence-id") &&
+            key.slice(0, 10) >= data.start &&
+            key.slice(0, 10) <= data.finish
+          )
+            cancellations.push({ uid, occurrence: key, course: which });
           return;
+        }
+        if (asClass && (!time || !end || end <= time)) return;
         const type = asClass ? "Class" : classify(title, true);
         items.push({
           ...newItem(type, which, today),
@@ -218,7 +246,7 @@ export async function parseCalendarResult(
               String(prop.getParameter("tzid") || baseZone),
             );
             excluded.add(key);
-            cancellations.push({ uid, occurrence: key });
+            cancellations.push({ uid, occurrence: key, course: owner(master) });
           }
         const iter = ev.iterator();
         for (;;) {
@@ -279,11 +307,17 @@ export function reconcileCalendar(
   today: string,
   force = false,
 ) {
+  const included = (i: Item) =>
+    !data.excluded?.includes(i.c) &&
+    !data.archivedCourses?.includes(i.c) &&
+    !!data.courses[i.c] &&
+    !excludedCourse(data, data.courses[i.c]);
   const removed = new Set(
     data.items
       .filter(
         (i) =>
           i.source === source &&
+          included(i) &&
           i.imported &&
           i.date >= today &&
           ![
@@ -296,6 +330,7 @@ export function reconcileCalendar(
           result.cancellations.some(
             (x) =>
               x.uid === i.group &&
+              (x.course === undefined || x.course === i.c) &&
               (!x.occurrence ||
                 x.occurrence === i.calendarOccurrence ||
                 (!i.calendarOccurrence &&
@@ -311,7 +346,7 @@ export function reconcileCalendar(
         conflicts: data.conflicts?.filter((x) => !removed.has(x.oldId)),
       }
     : data;
-  const merged = merge(base, result.items, force);
+  const merged = merge(base, result.items.filter(included), force);
   return {
     ...merged,
     changed: merged.changed || removed.size > 0,

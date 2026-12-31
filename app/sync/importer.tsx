@@ -9,9 +9,10 @@ import {
 } from "@/app/sync/imports";
 import type { CalendarResult } from "./calendar";
 import { merge } from "@/app/sync/merge";
+import { excludedCourse } from "@/app/sync/exclusions";
 import { recordImport } from "@/app/sync/sync-history";
 import { Upload } from "lucide-react";
-import { useState } from "react";
+import { useRef, useState } from "react";
 
 export function Importer({
   data,
@@ -27,37 +28,78 @@ export function Importer({
     [rows, list] = useState<Item[]>([]),
     [calendar, setCalendar] = useState<CalendarResult | null>(null),
     [message, say] = useState(""),
-    [replace, toggle] = useState(false);
-  async function scan(raw: string) {
+    [replace, toggle] = useState(false),
+    [previewScope, setPreviewScope] = useState("");
+  const scope = JSON.stringify([
+    source,
+    course,
+    data.semesterId,
+    data.syncConfigVersion,
+    data.start,
+    data.finish,
+    data.zone,
+    data.courses,
+    data.excluded,
+    data.blockedCourses,
+    data.archivedCourses,
+  ]);
+  const previewCurrent = previewScope === scope;
+  const generation = useRef(0);
+  function clearPreview() {
+    generation.current++;
+    list([]);
+    setCalendar(null);
+    setPreviewScope("");
+    toggle(false);
+    say("");
+    return generation.current;
+  }
+  async function scan(raw: string, run = clearPreview()) {
     try {
       say("Reading…");
       const parsedCalendar = /BEGIN:VCALENDAR/.test(raw)
         ? await parseCalendarResult(raw, source, course, data)
         : null;
-      setCalendar(parsedCalendar);
+      if (run !== generation.current) return;
+      const includesCourse = (c: number) =>
+        !data.excluded?.includes(c) &&
+        !data.archivedCourses?.includes(c) &&
+        !!data.courses[c] &&
+        !excludedCourse(data, data.courses[c]);
+      const cancellationMarkers = parsedCalendar?.cancellations.filter(
+        (x) => x.course === undefined || includesCourse(x.course),
+      );
+      setCalendar(
+        parsedCalendar
+          ? { ...parsedCalendar, cancellations: cancellationMarkers || [] }
+          : null,
+      );
+      setPreviewScope(scope);
       const result = parsedCalendar
         ? parsedCalendar.items
         : source === "ChildsMath"
           ? parseImportantDates(raw, course, data)
           : parseLines(raw, source, course, data);
-      const included = result.filter((x) => !data.excluded?.includes(x.c));
+      const included = result.filter((x) => includesCourse(x.c));
       list(included);
       toggle(false);
       say(
-        included.length || parsedCalendar?.cancellations.length
+        included.length || cancellationMarkers?.length
           ? included.length +
               " matches. " +
-              (parsedCalendar?.cancellations.length || 0) +
+              (cancellationMarkers?.length || 0) +
               " explicit cancellation markers. Check before importing."
           : "No matching lines. Use dates like Jan 18 or YYYY-MM-DD and one event per line. Scanned PDFs need pasted text.",
       );
     } catch {
+      if (run !== generation.current) return;
       say("Could not read this file. Try pasting text.");
       list([]);
       setCalendar(null);
     }
   }
   function apply() {
+    if (!previewCurrent) return;
     const replacedCourses = new Set(
       rows.filter((x) => x.type === "Class").map((x) => x.c),
     );
@@ -114,7 +156,9 @@ export function Importer({
         result.held +
         " date changes to review above.",
     );
+    generation.current++;
     list([]);
+    setCalendar(null);
     set("");
     toggle(false);
   }
@@ -135,8 +179,8 @@ export function Importer({
             <select
               value={source}
               onChange={(e) => {
+                clearPreview();
                 choose(e.target.value);
-                list([]);
               }}
             >
               {[
@@ -156,8 +200,8 @@ export function Importer({
             <select
               value={course}
               onChange={(e) => {
+                clearPreview();
                 which(+e.target.value);
-                list([]);
               }}
             >
               {courses.map((s, c) => (
@@ -175,13 +219,16 @@ export function Importer({
           onChange={async (e) => {
             const f = e.target.files?.[0];
             if (!f) return;
+            const run = clearPreview();
             say("Extracting text…");
             try {
               const raw = await extractFile(f);
+              if (run !== generation.current) return;
               set(raw);
-              await scan(raw);
+              await scan(raw, run);
             } catch {
-              say("Unable to extract text. Paste course information below.");
+              if (run === generation.current)
+                say("Unable to extract text. Paste course information below.");
             }
             e.target.value = "";
           }}
@@ -196,8 +243,8 @@ export function Importer({
           }
           value={text}
           onChange={(e) => {
+            clearPreview();
             set(e.target.value);
-            list([]);
           }}
         />
         <div className="actions">
@@ -213,51 +260,52 @@ export function Importer({
         <p className="hint" role="status">
           {message}
         </p>
-        {(rows.length > 0 || !!calendar?.cancellations.length) && (
-          <>
-            <div className="results">
-              {rows.map((i) => (
-                <div key={i.id} className="entry full">
-                  <span>
-                    <strong>{i.title}</strong>
-                    <small>
-                      {courses[i.c]} · {i.type} {i.weight && i.weight + "%"}{" "}
-                      {i.date} {clock(i.time)} {i.room}
-                      {i.source === "ChildsMath" &&
-                        i.sourceKey &&
-                        " · Released " + i.assigned}
-                      {i.type === "Assignment" &&
-                        !i.assigned &&
-                        " · Release unknown"}
-                    </small>
-                  </span>
-                  <button
-                    className="text"
-                    onClick={() => list(rows.filter((x) => x !== i))}
-                  >
-                    Exclude
-                  </button>
-                </div>
-              ))}
-            </div>
-            {!calendar &&
-              ["Mosaic", "Timetable"].includes(source) &&
-              rows.some((i) => i.type === "Class") && (
-                <label className="checkline">
-                  <input
-                    type="checkbox"
-                    checked={replace}
-                    onChange={(e) => toggle(e.target.checked)}
-                  />
-                  Replace classes imported from this source for the selected
-                  courses. Attended classes are kept.
-                </label>
-              )}
-            <button className="primary" onClick={apply}>
-              Import {rows.length} items
-            </button>
-          </>
-        )}
+        {previewCurrent &&
+          (rows.length > 0 || !!calendar?.cancellations.length) && (
+            <>
+              <div className="results">
+                {rows.map((i) => (
+                  <div key={i.id} className="entry full">
+                    <span>
+                      <strong>{i.title}</strong>
+                      <small>
+                        {courses[i.c]} · {i.type} {i.weight && i.weight + "%"}{" "}
+                        {i.date} {clock(i.time)} {i.room}
+                        {i.source === "ChildsMath" &&
+                          i.sourceKey &&
+                          " · Released " + i.assigned}
+                        {i.type === "Assignment" &&
+                          !i.assigned &&
+                          " · Release unknown"}
+                      </small>
+                    </span>
+                    <button
+                      className="text"
+                      onClick={() => list(rows.filter((x) => x !== i))}
+                    >
+                      Exclude
+                    </button>
+                  </div>
+                ))}
+              </div>
+              {!calendar &&
+                ["Mosaic", "Timetable"].includes(source) &&
+                rows.some((i) => i.type === "Class") && (
+                  <label className="checkline">
+                    <input
+                      type="checkbox"
+                      checked={replace}
+                      onChange={(e) => toggle(e.target.checked)}
+                    />
+                    Replace classes imported from this source for the selected
+                    courses. Attended classes are kept.
+                  </label>
+                )}
+              <button className="primary" onClick={apply}>
+                Import {rows.length} items
+              </button>
+            </>
+          )}
       </section>
       <section className="card">
         <h2>Last import</h2>

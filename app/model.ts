@@ -88,6 +88,7 @@ export type Data = {
   courseIds?: string[];
   semesterId?: string;
   syncConfigVersion?: number;
+  companionReplayVersion?: number;
   portalTerm?: string;
   nonTeachingDates?: string[];
   companionSources?: import("@/app/sync/companion-contract").SourceStates;

@@ -1,7 +1,9 @@
+import { portalRecord } from "@/extension/record-contract";
+import { parseDate } from "@/extension/parser";
 import { validPortalQuery } from "@/extension/portal-link";
 import { validTermDate, type Data, type Item } from "@/app/model";
 import type { CourseRecord } from "@/app/sync/imports";
-import { findCourse, normalize, parseLines } from "@/app/sync/imports";
+import { findCourse, normalize } from "@/app/sync/imports";
 import { clean, merge } from "@/app/sync/merge";
 
 export const outcomes = [
@@ -63,7 +65,12 @@ function materialURL(input: string) {
     throw Error("Use a stable course link.");
   return u.href;
 }
-function row(x: CourseRecord, allowed: string[], data: Data) {
+function row(input: CourseRecord, allowed: string[], data: Data) {
+  const x = {
+    ...portalRecord(input),
+    notes: input.notes,
+    weight: input.weight,
+  };
   const catalog = data.courses;
   const c = catalog.indexOf(x.course);
   if (
@@ -105,6 +112,7 @@ function row(x: CourseRecord, allowed: string[], data: Data) {
       time: x.time,
       assigned: x.assigned,
       available: x.available,
+      availableSince: x.availableSince,
       closingDate: x.closingDate,
       closingTime: x.closingTime,
       weight: x.weight,
@@ -193,58 +201,102 @@ export function ingestChilds(
 export function parseImportantDates(raw: string, course: number, data: Data) {
   const courses = data.courses;
   const out: Item[] = [];
-  let current = course,
-    due = -1,
-    release = -1,
-    name = 0;
+  let current = course;
+  let columns:
+    | { due: number; release: number; close: number; name: number }
+    | undefined;
+  const cfg = { start: data.start, finish: data.finish, zone: data.zone };
+  const readDate = (text: string, release = false, closing = false) =>
+    parseDate(
+      text
+        .replace(/\b(noon|midnight)\b/gi, (m) =>
+          m.toLowerCase() === "noon" ? "12:00 pm" : "12:00 am",
+        )
+        .replace(/\b(\d{1,2})\s*([ap]\.?m\.?)\b/gi, (all, h, am, offset) =>
+          text[offset - 1] === ":" ? all : h + ":00 " + am,
+        ),
+      cfg,
+      true,
+      release,
+      closing,
+    );
   for (const line of raw.split(/\r?\n/).slice(0, 2500)) {
-    const s = line.trim();
+    const s = line.trim().replace(/^[•*]\s*/, "");
     if (!s) continue;
     const detected = findCourse(s, courses, current);
     if (!/(?:due|deadline|assignment|midterm|test|quiz)/i.test(s))
       current = detected;
     if (current < 0 || detected !== current) continue;
     const cells = line.split(/\t|\s{3,}/).map((t) => t.trim());
-    const header = cells.findIndex((t) =>
-      /^(due( date| time)?|deadline|closes?|end date)( & time)?$/i.test(t),
+    const dueColumn = cells.findIndex((t) =>
+      /^(due( date| time)?|deadline)( (?:&|and) time)?$/i.test(t),
     );
-    if (header >= 0 && cells.length > 1) {
-      due = header;
-      release = cells.findIndex((t) =>
-        /^(assigned|release|open|start|available|posted)( date|s)?$/i.test(t),
-      );
-      name = Math.max(
-        0,
-        cells.findIndex((t) =>
-          /^(assignment|item|event|title|name|assessment)$/i.test(t),
+    const closeColumn = cells.findIndex((t) =>
+      /^(closes?( date)?|closing date|end date|available until)( (?:&|and) time)?$/i.test(
+        t,
+      ),
+    );
+    const releaseColumn = cells.findIndex((t) =>
+      /^(assigned|release|open|start|available|posted)( date|s)?$/i.test(t),
+    );
+    if (
+      cells.length > 1 &&
+      (dueColumn >= 0 || closeColumn >= 0 || releaseColumn >= 0)
+    ) {
+      columns = {
+        due: dueColumn,
+        close: closeColumn,
+        release: releaseColumn,
+        name: Math.max(
+          0,
+          cells.findIndex((t) =>
+            /^(assignment|item|event|title|name|assessment)$/i.test(t),
+          ),
         ),
-      );
+      };
       continue;
     }
     if (/\b(tba|tbd|tentative|postponed|cancelled|canceled)\b/i.test(s))
       continue;
-    let title = cells[name],
-      date = cells[due],
-      start = cells[release];
-    if (due < 0 || cells.length === 1) {
-      const m = s.match(
-        /^(.+?)\s*(?:\bdue(?: date)?\b|\bdeadline\b|\bcloses\b)\s*[:–-]?\s*(.+)$/i,
+    let title = "",
+      date = "",
+      start = "",
+      closing = "";
+    if (columns && cells.length > 1) {
+      title = cells[columns.name] || "";
+      date = cells[columns.due] || "";
+      start = cells[columns.release] || "";
+      closing = cells[columns.close] || "";
+    } else {
+      const due = s.match(
+        /^(.+?)\s*(?:\bdue(?: date)?\b|\bdeadline\b)\s*[:–-]?\s*(.+)$/i,
       );
-      if (m) {
-        title = m[1];
-        date = m[2];
-        const split = title.split(
+      const splitClosing = (value: string) =>
+        value.split(
+          /\b(?:closes?(?: on)?|closing date|available until|end date)\s*[:–-]?\s*/i,
+        );
+      if (due) {
+        [title, start = ""] = due[1].split(
           /\b(?:released?|opens?|assigned|available)\b/i,
         );
-        title = split[0];
-        start = split[1];
+        [date, closing = ""] = splitClosing(due[2]);
       } else if (
-        !/\b(?:open|available|release|posted|assigned|starts?)\w*\b/i.test(s)
+        !/\b(?:open|available|release|posted|assigned|starts?|closes?|closing|end date)\w*\b/i.test(
+          s,
+        )
       ) {
-        title = s.split(
-          /\b(?:Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)[a-z]*\.?\s+\d|20\d\d[-/]/i,
-        )[0];
-        date = s.slice(title.length);
+        // Important Dates bullets contain a numbered label followed by a
+        // colon, and may place the time before the month/day.
+        const labelled = s.match(
+          /^((?:Assignment|Test|Quiz|Midterm|Final(?: Exam)?|Matlab Lab|Lab)\s*#?\s*\d*)\s*:\s*(.+)$/i,
+        );
+        if (labelled) [, title, date] = labelled;
+        else {
+          title = s.split(
+            /\b(?:Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)[a-z]*\.?\s+\d|20\d\d[-/]/i,
+          )[0];
+          date = s.slice(title.length);
+        }
       } else continue;
     }
     if (
@@ -257,43 +309,12 @@ export function parseImportantDates(raw: string, course: number, data: Data) {
       continue;
     title = title
       .replace(courses[current], "")
-      .replace(/[\s:|–-]+$/, "")
+      .replace(/[\s:|–(-]+$/, "")
       .trim();
-    function readDate(t: string) {
-      if (
-        (
-          t.match(
-            /\b(?:Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)[a-z]*\.?\s+\d|20\d\d[-/]/gi,
-          ) || []
-        ).length !== 1 ||
-        /\b(?:PST|PDT|UTC|GMT)\b/i.test(t)
-      )
-        return;
-      const v = t
-        .replace(/\b(noon|midnight)\b/gi, (m) =>
-          m.toLowerCase() === "noon" ? "12:00 pm" : "12:00 am",
-        )
-        .replace(
-          /\b(\d{1,2})\s*([ap]\.?m\.?)\b(?!:)/gi,
-          (all, h, am, offset) =>
-            t[offset - 1] === ":" ? all : h + ":00 " + am,
-        );
-      const parsed = parseLines(
-        "Assignment due " + v,
-        "ChildsMath",
-        current,
-        data,
-      )[0];
-      if (!parsed || !validTermDate(parsed.date, data)) return;
-      const day = t.match(
-        /\b(?:Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)[a-z]*\.?\s+(\d{1,2})/i,
-      )?.[1];
-      if (day && +day !== +parsed.date.slice(-2)) return;
-      return parsed;
-    }
     const d = readDate(date),
-      a = start ? readDate(start) : undefined;
-    if (!d || (start && !a)) continue;
+      a = start ? readDate(start, true) : null,
+      close = closing ? readDate(closing, false, true) : null;
+    if (!d || (start && !a) || (closing && !close)) continue;
     const type = /midterm/i.test(title)
       ? "Midterm"
       : /final/i.test(title)
@@ -312,6 +333,8 @@ export function parseImportantDates(raw: string, course: number, data: Data) {
             date: d.date,
             time: d.time,
             assigned: a?.date,
+            closingDate: close?.date,
+            closingTime: close?.time,
           },
           [courses[current]],
           data,

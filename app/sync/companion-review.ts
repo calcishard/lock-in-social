@@ -1,224 +1,24 @@
+import { observationKey } from "@/extension/record-contract";
 import type { Data } from "@/app/model";
-import { validTermDate } from "@/app/model";
 import { isZeroUnitCourse } from "@/extension/course-code";
 import {
-  addDiscoveredCourse,
   ingestCompanion,
-  sources,
-  validateReports,
   validated,
   type Report,
   type Receipt,
   type Source,
 } from "./companion";
 import { excludedCourse, itemKey, legacyItemKey } from "./exclusions";
-import { sourceState, termScope, providerIdentity } from "./companion-contract";
+import { sourceState } from "./companion-contract";
 import type { CourseRecord } from "./imports";
 
-export type Draft = {
-  id: string;
-  term: string;
-  configVersion?: number;
-  reports: Report[];
-};
-export const semesterKey = termScope;
-export const needsReview = (data: Data) =>
-  !!data.companionDraft?.reports.some(
-    (r) => r.outcome === "partial" && (r.items.length || r.courses?.length),
-  ) ||
-  (data.companionSources
-    ? !Object.values(data.companionSources).some(
-        (s) => s.approvedCourses.length,
-      )
-    : !data.items.some((i) => i.external?.includes("|companion-")));
-export const reviewKey = (row: CourseRecord) => itemKey(row.course, row);
-export function reviewCourses(draft: Draft) {
-  return [
-    ...new Set(
-      draft.reports
-        .filter((r) => r.outcome === "partial")
-        .flatMap((r) => [
-          ...(r.courses || []),
-          ...r.items.map((i) => i.course),
-        ]),
-    ),
-  ].sort();
-}
-export function stageCompanion(data: Data, reports: Report[]) {
-  validateReports(reports, 10000);
-  const term = semesterKey(data);
-  const previous =
-    data.companionDraft?.term === term &&
-    data.companionDraft.configVersion === data.syncConfigVersion
-      ? data.companionDraft
-      : undefined;
-  const staged = new Map(previous?.reports.map((r) => [r.source, r]));
-  let candidate = data;
-  for (const c of previous ? reviewCourses(previous) : [])
-    candidate = addDiscoveredCourse(candidate, c, true);
-  for (const r of reports)
-    for (const c of r.courses || [])
-      candidate = addDiscoveredCourse(candidate, c, true);
-  const states = { ...data.companionSources };
-  const receipts: Receipt[] = [];
-  for (const r of reports) {
-    const at = new Date().toISOString();
-    const attempt = { outcome: r.outcome, at, coverage: r.coverage };
-    const before = sourceState(data, r.source);
-    states[r.source] = {
-      ...before,
-      currentAttempt: attempt,
-      ...(r.outcome === "partial" ? { lastUsable: attempt } : {}),
-    };
-    const rows = new Map<string, CourseRecord>();
-    const old = staged.get(r.source);
-    if (r.outcome === "partial") {
-      let excluded = 0,
-        rejected = 0,
-        duplicates = 0;
-      for (const row of r.items) {
-        try {
-          if (
-            excludedCourse(data, row.course) ||
-            data.excluded?.includes(data.courses.indexOf(row.course))
-          ) {
-            excluded++;
-            continue;
-          }
-          const next =
-            row.date && validTermDate(row.date, candidate)
-              ? addDiscoveredCourse(candidate, row.course, true)
-              : candidate;
-          const i = validated(row, r.source, next);
-          if (
-            data.blockedItems?.includes(itemKey(row.course, i)) ||
-            data.blockedItems?.includes(legacyItemKey(row.course, i)) ||
-            (i.external && data.skipIds?.includes(i.external))
-          ) {
-            excluded++;
-            continue;
-          }
-          candidate = next;
-          const clean: CourseRecord = {
-            course: row.course,
-            title: i.title,
-            type: i.type,
-            sourceId: row.sourceId,
-            providerRecordId: i.providerRecordId,
-            identityConfidence: row.identityConfidence,
-            date: i.date || undefined,
-            time: i.time || undefined,
-            end: i.end || undefined,
-            assigned: row.assigned || undefined,
-            available: row.available === true || undefined,
-            closingDate: row.closingDate,
-            closingTime: row.closingTime,
-            schedulePattern: row.schedulePattern === true || undefined,
-            room: i.room || undefined,
-            url: i.url || undefined,
-          };
-          const k = JSON.stringify([
-            reviewKey(clean),
-            clean.date,
-            clean.time,
-            clean.end,
-          ]);
-          if (rows.has(k)) duplicates++;
-          rows.set(k, {
-            ...clean,
-            ...(rows.get(k)?.available ? { available: true } : {}),
-            ...(rows.get(k)?.assigned && !clean.assigned
-              ? { assigned: rows.get(k)?.assigned }
-              : {}),
-          });
-        } catch {
-          rejected++;
-        }
-      }
-      const observed = rows.size;
-      const seen = new Set([...rows.values()].map(reviewKey));
-      for (const row of old?.items || []) {
-        if (seen.has(reviewKey(row))) continue;
-        if (
-          data.blockedItems?.includes(reviewKey(row)) ||
-          data.blockedItems?.includes(legacyItemKey(row.course, row)) ||
-          excludedCourse(data, row.course)
-        )
-          continue;
-        rows.set(
-          JSON.stringify([reviewKey(row), row.date, row.time, row.end]),
-          row,
-        );
-      }
-      const courses = [
-        ...new Set(
-          [...(r.courses || []), ...(old?.courses || []), ...rows.values()].map(
-            (c) => (typeof c === "string" ? c : c.course),
-          ),
-        ),
-      ].filter(
-        (c) =>
-          !excludedCourse(data, c) &&
-          candidate.courses.includes(c) &&
-          !data.excluded?.includes(data.courses.indexOf(c)),
-      );
-      staged.set(r.source, { ...r, items: [...rows.values()], courses });
-      receipts.push({
-        source: r.source,
-        outcome: r.outcome,
-        received: r.items.length,
-        added: 0,
-        updated: 0,
-        held: 0,
-        skipped: r.items.length - observed,
-        rejected,
-        excluded,
-        duplicates,
-        pending: rows.size,
-        at,
-        coverage: r.coverage,
-      });
-    } else {
-      // A failed attempt is visible, but never replaces the last usable snapshot.
-      if (!old) staged.set(r.source, r);
-      receipts.push({
-        source: r.source,
-        outcome: r.outcome,
-        received: 0,
-        added: 0,
-        updated: 0,
-        held: 0,
-        skipped: 0,
-        at,
-        coverage: r.coverage,
-      });
-    }
-  }
-  for (const receipt of receipts)
-    states[receipt.source] = {
-      ...states[receipt.source]!,
-      lastReceipt: receipt,
-    };
-  const all = sources.flatMap((s) => (staged.has(s) ? [staged.get(s)!] : []));
-  const changed =
-    !previous || JSON.stringify(previous.reports) !== JSON.stringify(all);
-  return {
-    data: {
-      ...data,
-      companionSources: states,
-      companionDraft: changed
-        ? {
-            id: crypto.randomUUID(),
-            term,
-            configVersion: data.syncConfigVersion,
-            reports: all,
-          }
-        : previous,
-    },
-    changed: true,
-    receipts,
-  };
-}
+import {
+  stageCompanion,
+  reviewKey,
+  reviewCourses,
+  semesterKey,
+} from "./companion-stage";
+export * from "./companion-stage";
 
 export function approveCompanion(
   data: Data,
@@ -270,11 +70,11 @@ export function approveCompanion(
   const seen = new Map<string, string>();
   for (const row of reports.flatMap((r) => r.items)) {
     const key = reviewKey(row),
-      value = JSON.stringify([row.date, row.time, row.end]);
+      value = observationKey(row);
     if (excluded.has(row.course) || skipped.has(key)) continue;
     if (seen.has(key) && seen.get(key) !== value)
       throw Error(
-        "Conflicting portal dates. Exclude the conflicting record or retry the source.",
+        "Conflicting portal dates or titles. Exclude the conflicting record or retry the source.",
       );
     seen.set(key, value);
   }
@@ -351,32 +151,40 @@ export function applyCompanionReport(data: Data, report: Report) {
     ),
   );
   const ids = new Map<string, Set<string>>();
-  const key = (i: CourseRecord) => {
+  const keys = new Map<CourseRecord, string>();
+  for (const row of report.items) {
+    if (!allowed.has(row?.course)) continue;
     try {
-      return providerIdentity(data, report.source, i);
+      const item = validated(row, report.source, data);
+      if (
+        data.blockedItems?.includes(itemKey(row.course, item)) ||
+        data.blockedItems?.includes(legacyItemKey(row.course, item)) ||
+        (item.external && data.skipIds?.includes(item.external))
+      )
+        continue;
+      const id = item.providerRecordId!;
+      keys.set(row, id);
+      const observations = ids.get(id) || new Set<string>();
+      observations.add(observationKey(item));
+      ids.set(id, observations);
     } catch {
-      return "";
+      // Invalid observations are counted by ingestion but never retract a
+      // previously staged valid correction or create a false ambiguity.
     }
-  };
-  for (const i of report.items) {
-    const id = key(i);
-    if (!id) continue;
-    const dates = ids.get(id) || new Set<string>();
-    dates.add(JSON.stringify([i.date || "", i.time || "", i.end || ""]));
-    ids.set(id, dates);
   }
-  const ambiguous = (i: CourseRecord) => (ids.get(key(i))?.size || 0) > 1;
+  const key = (row: CourseRecord) => keys.get(row) || "";
+  const ambiguous = (row: CourseRecord) => (ids.get(key(row))?.size || 0) > 1;
   const known = {
     ...report,
     courses: (report.courses || []).filter((c) => allowed.has(c)),
-    items: report.items.filter((i) => allowed.has(i.course) && !ambiguous(i)),
+    items: report.items.filter((i) => allowed.has(i?.course) && !ambiguous(i)),
   };
   const unknown = {
     ...report,
     courses: (report.courses || []).filter((c) => !allowed.has(c)),
-    items: report.items.filter((i) => !allowed.has(i.course) || ambiguous(i)),
+    items: report.items.filter((i) => !allowed.has(i?.course) || ambiguous(i)),
   };
-  const observed = new Set(known.items.map(key));
+  const observed = new Set(known.items.map(key).filter(Boolean));
   const oldDraft = data.companionDraft;
   const cleaned = oldDraft
     ? {
@@ -416,7 +224,7 @@ export function applyCompanionReport(data: Data, report: Report) {
     excluded: (a.excluded || 0) + (b.excluded || 0),
     duplicates: (a.duplicates || 0) + (b.duplicates || 0),
     pending: b.pending || unknown.courses.length ? b.pending : undefined,
-    conflicts: report.items.filter(ambiguous).length,
+    conflicts: (a.conflicts || 0) + (b.conflicts || 0),
     coverage: report.coverage,
   };
   staged.data.companionSources![report.source] = {

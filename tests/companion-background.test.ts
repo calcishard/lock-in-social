@@ -424,9 +424,21 @@ test("paired browser automatically checks new portal work with all tabs closed",
             ];
           if (action === "pair") return [{ result: { ok: true } }];
           assert.equal(action, "sync");
-          if (rejectStorage && payload.batch.source === "Avenue") {
+          if (
+            rejectStorage &&
+            payload.batch.source === "Avenue" &&
+            payload.batch.sequence === 1
+          ) {
             rejectedUploads++;
-            return [{ result: { ok: false, status: 413, payload: { message: "Scan storage limit reached" } } }];
+            return [
+              {
+                result: {
+                  ok: false,
+                  status: 413,
+                  payload: { message: "Scan storage limit reached" },
+                },
+              },
+            ];
           }
           const previous = read();
           const accepted = acceptBatch(previous, payload.device, payload.batch);
@@ -566,12 +578,23 @@ test("paired browser automatically checks new portal work with all tabs closed",
       ),
     );
     assert.equal(read().items.length, initial.items.length + 2);
-    assert.deepEqual(
-      read()
-        .items.filter((i) => initial.items.some((o) => o.id === i.id))
-        .map((item) => legacyItem(item)),
-      initial.items,
+    const preserved = read().items.filter((i) =>
+      initial.items.some((o) => o.id === i.id),
     );
+    // Released ChildsMath headers now carry an actual availability observation
+    // through the wire. Previously this field was stripped from every batch.
+    for (const item of preserved) {
+      const original = initial.items.find((i) => i.id === item.id)!;
+      if (
+        item.source === "ChildsMath" &&
+        /^Assignment\s*#?\s*\d+$/i.test(item.title)
+      )
+        assert.ok(item.availableSince);
+      assert.deepEqual(
+        legacyItem({ ...item, availableSince: original.availableSince }),
+        { ...original, availableSince: original.availableSince },
+      );
+    }
     assert.equal(tabs.size, 0);
     console.log(
       "PLAYGROUND",
@@ -677,9 +700,21 @@ test("paired browser automatically checks new portal work with all tabs closed",
     await message("settings", { automatic: true, follow: true });
     await tick(480);
     assert.equal(rejectedUploads, 1);
-    assert.equal(storage.pendingBatches.Avenue.length, 0, "permanent rejection removes the retry queue");
+    assert.equal(
+      read().companionSources?.Avenue?.currentAttempt?.coverage?.complete,
+      false,
+    );
+    assert.equal(
+      storage.pendingBatches.Avenue.length,
+      0,
+      "permanent rejection removes the retry queue",
+    );
     await tick(510);
-    assert.equal(rejectedUploads, 1, "automatic checks do not repeatedly submit a permanently rejected scan");
+    assert.equal(
+      rejectedUploads,
+      1,
+      "automatic checks do not repeatedly submit a permanently rejected scan",
+    );
     tabs.clear();
     staleTabs.clear();
     await message("settings", { automatic: false, follow: true });
