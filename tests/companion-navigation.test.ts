@@ -168,17 +168,41 @@ test("Avenue scans confirmed roster course IDs even when the dropdown exposes no
           const u = new URL(url);
           const c = url.includes("123") ? "COMPSCI 1MD3" : "COMPSCI 1JC3";
           const dates = u.pathname.includes("/lms/");
+          const content = /\/le\/(content|lessons)/.test(u.pathname);
+          const contentUrl =
+            base +
+            (c === "COMPSCI 1MD3"
+              ? "/d2l/le/content/123/Home"
+              : "/d2l/le/lessons/456");
+          const topicUrl =
+            base +
+            (c === "COMPSCI 1MD3"
+              ? "/d2l/le/content/123/viewContent/555/View"
+              : "/d2l/le/lessons/456/topics/555");
           return [
             {
               result: {
                 status: "visible",
-                pageKind: dates ? "dates" : "course",
-                title: (dates ? "Assignments - " : "Homepage - ") + c,
+                pageKind: dates ? "dates" : content ? "content" : "course",
+                title: content
+                  ? "Content"
+                  : (dates ? "Assignments - " : "Homepage - ") + c,
                 headings: [],
-                navigation: [],
+                navigation:
+                  dates || content
+                    ? []
+                    : [
+                        {
+                          title: "Content",
+                          href: contentUrl,
+                          courseHome: false,
+                        },
+                      ],
                 tables: [],
                 cards: [],
-                materials: [],
+                materials: content
+                  ? [{ title: "Assignment instructions", href: topicUrl }]
+                  : [],
                 datedLines: dates
                   ? ["Assignment 1\nDue on Sep 23, 2026 11:59 PM"]
                   : [],
@@ -198,6 +222,7 @@ test("Avenue scans confirmed roster course IDs even when the dropdown exposes no
     const { parsePage } = await import("../extension/parser.js");
     const actual = pages.flatMap((x) => parsePage(x, cfg, "Avenue"));
     assert.equal(new Set(actual.map((x) => x.course)).size, 2);
+    assert.equal(actual.filter((x) => x.type === "Material").length, 2);
   } finally {
     Reflect.deleteProperty(globalThis, "chrome");
   }

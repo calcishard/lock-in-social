@@ -1,9 +1,11 @@
+import { courseNumberPattern } from "./course-code.js";
 // Runs in the isolated extension world. No cookies, storage, requests,
 // window application globals, hidden fields, assessment contents or raw HTML.
 export async function collectVisible(
   source,
   expandMenu = false,
   semesterStart = "",
+  numberPattern = courseNumberPattern,
 ) {
   const path = location.pathname.toLowerCase();
   if (
@@ -163,7 +165,14 @@ export async function collectVisible(
       : null;
   if (infoPanel && visible(infoPanel)) {
     const courseLabel = String(infoPanel.innerText || "").match(
-      /\b[A-Z]{2,12}\s+\d[A-Z][A-Z0-9]\d(?:\/\d[A-Z][A-Z0-9]\d)?\s+[FW]\d{2}\b/i,
+      new RegExp(
+        "\\b[A-Z]{2,12}\\s+" +
+          numberPattern +
+          "(?:/" +
+          numberPattern +
+          ")?\\s+[FW]\\d{2}\\b",
+        "i",
+      ),
     );
     if (courseLabel) headings.push(courseLabel[0]);
   }
@@ -231,7 +240,9 @@ export async function collectVisible(
           else if (
             width === 1 &&
             days.has(x) &&
-            /\b[A-Z]{2,10}\s*\d[A-Z][A-Z0-9]\d\b/i.test(value) &&
+            new RegExp("\\b[A-Z]{2,12}\\s*" + numberPattern + "\\b", "i").test(
+              value,
+            ) &&
             /\d{1,2}:\d{2}/.test(value)
           )
             grid.push({ day: days.get(x), text: value });
@@ -278,7 +289,7 @@ export async function collectVisible(
     );
     if (
       !headers.some((h) =>
-        /assignment|quiz|title|name|course|subject|class|due|deadline|start date|time|component/i.test(
+        /assignment|quiz|title|name|course|subject|class|due|deadline|start date|time|component|deliverable|submission|task|project|report|discussion|presentation|assessment|activity|reading/i.test(
           h,
         ),
       )
@@ -287,13 +298,17 @@ export async function collectVisible(
     // Explicit assessment lists or schedule grids only.
     if (
       source !== "Mosaic" &&
-      !headers.some((h) => /due|deadline|closes?|end date/i.test(h))
+      !headers.some((h) =>
+        /due|deadline|closes?|end date|available until|submission date/i.test(
+          h,
+        ),
+      )
     )
       continue;
     if (source === "Mosaic" && !headers.some((h) => /date|time/i.test(h)))
       continue;
     const relevant =
-      /frequency|assignment|quiz|title|name|course|subject|class|due|deadline|closes?|end date|start|time|component|section|day|room|location|facility|release|open|available|posted|item|event|assessment|activity|folder|type/i;
+      /frequency|assignment|quiz|title|name|course|subject|class|due|deadline|closes?|end date|start|time|component|section|day|room|location|facility|release|open|available|posted|item|event|assessment|activity|folder|type|deliverable|submission|task|project|report|discussion|presentation|reading/i;
     const data = rows
       .filter((r) => r !== header)
       .slice(0, 400)
@@ -331,7 +346,11 @@ export async function collectVisible(
         const value = String(c.innerText || "")
           .trim()
           .slice(0, 500);
-        if (/\b(?:Due on\b|Ends on\b|End Date:)/i.test(value))
+        if (
+          /\b(?:Due on\b|Due date:|Due:|Deadline:|Ends on\b|End Date:|Available until\b|Closes on\b)/i.test(
+            value,
+          )
+        )
           datedLines.push(value);
       }
     }
@@ -362,11 +381,11 @@ export async function collectVisible(
       // Require an explicit labelled due date in a compact card, not arbitrary page text.
       const s = text(e, 600);
       const due = s.match(
-        /\b(?:Due(?: date)?|Deadline|Closes?)\s*[:–-]?\s*((?:[A-Za-z]{3,9}\.?\s+\d{1,2}(?:,?\s+20\d{2})?|20\d{2}[-/]\d{1,2}[-/]\d{1,2})(?:\s+(?:at\s+)?\d{1,2}:\d{2}\s*(?:AM|PM)?)?)/i,
+        /\b(?:Due(?: date)?(?: on)?|Deadline|Closes?(?: on)?|Available until|End date)\s*[:–-]?\s*((?:(?:Mon(?:day)?|Tue(?:sday)?|Wed(?:nesday)?|Thu(?:rsday)?|Fri(?:day)?|Sat(?:urday)?|Sun(?:day)?),?\s+)?(?:[A-Za-z]{3,9}\.?\s+\d{1,2}(?:,?\s+20\d{2})?|\d{1,2}(?:st|nd|rd|th)?\s+[A-Za-z]{3,9}\.?(?:,?\s+20\d{2})?|20\d{2}[-/]\d{1,2}[-/]\d{1,2})(?:\s+(?:at\s+)?\d{1,2}:\d{2}\s*(?:AM|PM)?)?)/i,
       );
       if (!due) continue;
       const release = s.match(
-        /\b(?:Release(?: date)?|Available from|Opens?)\s*[:–-]?\s*((?:[A-Za-z]{3,9}\.?\s+\d{1,2}(?:,?\s+20\d{2})?|20\d{2}[-/]\d{1,2}[-/]\d{1,2}))/i,
+        /\b(?:Release(?: date)?|Available from|Opens?)\s*[:–-]?\s*((?:(?:Mon(?:day)?|Tue(?:sday)?|Wed(?:nesday)?|Thu(?:rsday)?|Fri(?:day)?|Sat(?:urday)?|Sun(?:day)?),?\s+)?(?:[A-Za-z]{3,9}\.?\s+\d{1,2}(?:,?\s+20\d{2})?|\d{1,2}(?:st|nd|rd|th)?\s+[A-Za-z]{3,9}\.?(?:,?\s+20\d{2})?|20\d{2}[-/]\d{1,2}[-/]\d{1,2}))/i,
       );
       cards.push({
         title: text(heading, 160),
@@ -377,15 +396,23 @@ export async function collectVisible(
       });
     }
   const materials = [];
-  if (source === "Avenue" && /\/d2l\/le\/content\//.test(path)) {
+  if (source === "Avenue" && /\/d2l\/le\/(?:content|lessons)\//.test(path)) {
+    const owner = path.match(/^\/d2l\/le\/(?:content|lessons)\/(\d+)\b/)?.[1];
     for (const a of all("a[href]").slice(0, 500)) {
+      const url = safeHref(a),
+        name = text(a, 160);
       if (
-        /\/d2l\/le\/content\/\d+\/viewContent\/\d+\/View/i.test(
-          a.getAttribute("href") || "",
-        ) &&
-        !/quiz|test|exam|assignment|submit/i.test(text(a, 160))
+        !url ||
+        !owner ||
+        !name ||
+        /\b(?:submit|start attempt|take quiz)\b/i.test(name)
       )
-        materials.push({ title: text(a, 160), href: safeHref(a) });
+        continue;
+      const topic = new URL(url).pathname.match(
+        /^\/d2l\/le\/(?:content\/(\d+)\/viewContent\/\d+\/View|lessons\/(\d+)\/topics\/\d+)\/?$/i,
+      );
+      if (topic && (topic[1] || topic[2]) === owner)
+        materials.push({ title: name, href: url });
     }
   }
   if (
@@ -476,9 +503,14 @@ export async function collectVisible(
         /^\/childsa\/forms\/[a-z0-9]+Stuff\/student_admin\.php$/i.test(
           u.pathname,
         ) &&
-        /^\s*[A-Z]{2,12}\s+\d[A-Z][A-Z0-9]\d(?:\/\d[A-Z][A-Z0-9]\d)?\s+[FW]\d{2}\s*$/i.test(
-          label,
-        ) &&
+        new RegExp(
+          "^\\s*[A-Z]{2,12}\\s+" +
+            numberPattern +
+            "(?:/" +
+            numberPattern +
+            ")?\\s+[FW]\\d{2}\\s*$",
+          "i",
+        ).test(label) &&
         [...u.searchParams].every(([k, v]) => k === "Term" && /^[01]$/.test(v));
       const info =
         /^\/childsa\/forms\/[a-z0-9]+Stuff\/announce\.php$/i.test(u.pathname) &&
@@ -498,6 +530,10 @@ export async function collectVisible(
   return {
     status: "visible",
     pageKind,
+    assessmentKind:
+      source === "Avenue" && /\/lms\/quizzing\//.test(path)
+        ? "quiz"
+        : undefined,
     title,
     headings,
     selectedTerm,

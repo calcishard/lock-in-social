@@ -1,3 +1,4 @@
+import { courseNumberPattern } from "./course-code.js";
 import {
   sources,
   parsePage,
@@ -187,14 +188,14 @@ async function readTab(tab, source, expandMenu = false, semesterStart = "") {
             ...(source === "Mosaic" ? { allFrames: true } : {}),
           },
           func: collectVisible,
-          args: [source, expandMenu, semesterStart],
+          args: [source, expandMenu, semesterStart, courseNumberPattern],
         })
         .catch(() =>
           source === "Mosaic"
             ? chrome.scripting.executeScript({
                 target: { tabId: tab.id },
                 func: collectVisible,
-                args: [source, expandMenu, semesterStart],
+                args: [source, expandMenu, semesterStart, courseNumberPattern],
               })
             : [],
         ),
@@ -284,7 +285,25 @@ async function revisit(urls, source, seen, deadline) {
 // course's numeric ID. The paths below are the same student-facing menu
 // destinations observed on the live portal, not API endpoints or attempts.
 // Use only course IDs from term-confirmed, visible roster cards.
-export function avenueDateTargets(pages, cfg) {
+// The numeric org ID ties ordinary navigation links to the enrolled shell.
+function avenueOrg(href) {
+  try {
+    const u = new URL(href);
+    if (sourceFor(u.href) !== "Avenue" || u.hash) return "";
+    const id =
+      u.pathname.match(/^\/d2l\/home\/(\d{1,12})\/?$/)?.[1] ||
+      u.pathname.match(
+        /^\/d2l\/le\/(?:content|lessons)\/(\d{1,12})(?:\/|$)/,
+      )?.[1] ||
+      (/^\/d2l\/lms\/(?:dropbox|quizzing)\//i.test(u.pathname)
+        ? u.searchParams.get("ou")
+        : "");
+    return id && /^\d{1,12}$/.test(id) ? u.origin + "/" + id : "";
+  } catch {
+    return "";
+  }
+}
+function avenueRosterCourses(pages, cfg) {
   const result = new Map();
   for (const page of pages) {
     if (page.pageKind !== "roster" || page.status !== "visible") continue;
@@ -299,21 +318,40 @@ export function avenueDateTargets(pages, cfg) {
         )
       )
         continue;
-      const c = course(item.title, cfg);
-      const u = new URL(item.href);
-      const id = u.pathname.match(/^\/d2l\/home\/(\d{1,12})\/?$/)?.[1];
-      if (!c || !id || sourceFor(u.href) !== "Avenue" || u.search || u.hash)
+      const c = course(item.title, cfg),
+        org = avenueOrg(item.href);
+      if (
+        !c ||
+        !org ||
+        !/^\/d2l\/home\/\d+\/?$/.test(new URL(item.href).pathname) ||
+        new URL(item.href).search
+      )
         continue;
-      for (const path of [
-        "/d2l/lms/dropbox/dropbox.d2l",
-        "/d2l/lms/quizzing/quizzing.d2l",
-      ]) {
-        const href = u.origin + path + "?ou=" + id;
-        result.set(href, { href, depth: 2, dateList: true, expectedCourse: c });
-      }
+      if (result.has(org) && result.get(org) !== c) result.set(org, null);
+      else result.set(org, c);
     }
   }
-  return [...result.values()];
+  return result;
+}
+export function avenueDateTargets(pages, cfg) {
+  const result = [];
+  for (const [org, c] of avenueRosterCourses(pages, cfg)) {
+    if (!c) continue;
+    const u = new URL(org),
+      id = u.pathname.slice(1);
+    for (const path of [
+      "/d2l/lms/dropbox/dropbox.d2l",
+      "/d2l/lms/quizzing/quizzing.d2l",
+    ]) {
+      result.push({
+        href: u.origin + path + "?ou=" + id,
+        depth: 2,
+        dateList: true,
+        expectedCourse: c,
+      });
+    }
+  }
+  return result;
 }
 
 // ChildsMath remembers a course selection in the portal's session. Reuse a
@@ -413,6 +451,21 @@ async function followChildsMath(pages, cfg, deadline) {
 export async function followPortal(pages, cfg, source, seen, deadline) {
   if (source === "ChildsMath") return followChildsMath(pages, cfg, deadline);
   const queue = avenueDateTargets(pages, cfg);
+  const roster = avenueRosterCourses(pages, cfg);
+  const matchingTitle = (page, expected) => {
+    if (page.status !== "visible" || termConfirmed(page.title, cfg) === false)
+      return false;
+    const labelled = course(page.title, cfg);
+    // Assessment lists must name the course. A content landing page may use
+    // a generic title, but its URL must already match the roster's shell.
+    if (page.pageKind === "dates" || page.pageKind === "course")
+      return labelled === expected;
+    return page.pageKind === "content" && (!labelled || labelled === expected);
+  };
+  for (const p of pages) {
+    const expected = roster.get(avenueOrg(p.revisit));
+    if (expected && matchingTitle(p, expected)) p.verifiedCourse = expected;
+  }
   function enqueue(page, depth) {
     if (page.status !== "visible" || depth >= 2) return;
     const targets = navigationTargets(page, cfg, source);
@@ -420,6 +473,7 @@ export async function followPortal(pages, cfg, source, seen, deadline) {
       href: item.href,
       depth: depth + 1,
       dateList: item.dateList || /\/lms\//i.test(item.href),
+      expectedCourse: roster.get(avenueOrg(item.href)) || undefined,
     }));
     // Existing ordinary links supplement the roster-derived requests.
     queue.push(
@@ -435,7 +489,10 @@ export async function followPortal(pages, cfg, source, seen, deadline) {
     const created = await chrome.tabs.create({ url: next.href, active: false });
     try {
       const tab = await tabComplete(created.id);
-      if (sourceFor(tab?.url) !== source) {
+      if (
+        sourceFor(tab?.url) !== source ||
+        (next.expectedCourse && avenueOrg(tab?.url) !== avenueOrg(next.href))
+      ) {
         pages.push({
           status: "unavailable",
           attemptedDateList: !!next.dateList,
@@ -446,10 +503,7 @@ export async function followPortal(pages, cfg, source, seen, deadline) {
       let page = await readTab(tab, source, true);
       const correct = (p) =>
         p.status === "visible" &&
-        (!next.expectedCourse ||
-          (p.pageKind === "dates" &&
-            course(p.title, cfg) === next.expectedCourse &&
-            termConfirmed(p.title, cfg) !== false));
+        (!next.expectedCourse || matchingTitle(p, next.expectedCourse));
       const ready = (p) =>
         correct(p) &&
         (p.pageKind === "course"
@@ -461,22 +515,25 @@ export async function followPortal(pages, cfg, source, seen, deadline) {
         await delay(800);
         page = await readTab(await tabComplete(created.id, 2500), source, true);
       }
-      if (next.expectedCourse && !correct(page)) {
+      const actual = await chrome.tabs.get(created.id).catch(() => null);
+      if (
+        next.expectedCourse &&
+        (!correct(page) || avenueOrg(actual?.url) !== avenueOrg(next.href))
+      ) {
         pages.push({
           status: "unavailable",
-          attemptedDateList: true,
+          attemptedDateList: !!next.dateList,
           failure: "course_mismatch",
         });
         return;
       }
-      pages.push({
+      const confirmedPage = {
         ...page,
         attemptedDateList: !!next.dateList,
-        // The target came from a term-confirmed visible roster and the
-        // destination's course title was checked above.
         ...(next.expectedCourse ? { verifiedCourse: next.expectedCourse } : {}),
-      });
-      enqueue(page, next.depth);
+      };
+      pages.push(confirmedPage);
+      enqueue(confirmedPage, next.depth);
     } finally {
       await chrome.tabs.remove(created.id).catch(() => {});
     }

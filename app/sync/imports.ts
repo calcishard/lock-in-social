@@ -1,3 +1,4 @@
+import { courseCandidates } from "@/extension/course-code";
 import { localTime, todayISO } from "@/app/dates";
 import {
   isWork,
@@ -25,7 +26,7 @@ export function findCourse(s: string, courses: string[], fallback = -1) {
         text.includes(" " + code.replaceAll(" ", "") + " "),
     );
   if (found.length) return found.length === 1 ? found[0].i : -1;
-  return /\b[A-Z]{2,}\s*\d[A-Z][A-Z0-9]\d\b/i.test(s) ? -1 : fallback;
+  return courseCandidates(s).length ? -1 : fallback;
 }
 function classify(s: string, hasDate: boolean) {
   return !hasDate

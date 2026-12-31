@@ -1,3 +1,8 @@
+import {
+  courseCandidates,
+  courseNumberPattern,
+  subjectPattern,
+} from "./course-code.js";
 // Pure parser. The browser collector supplies only public-facing headings,
 // structured table cells and visibly linked course materials.
 export const sources = ["Avenue", "Mosaic", "ChildsMath"];
@@ -39,7 +44,16 @@ export function termConfirmed(text, cfg) {
   ];
   const shortTerms = [
     ...text.matchAll(
-      /\b[A-Z]{2,12}\s+\d[A-Z][A-Z0-9]\d(?:\/\d[A-Z][A-Z0-9]\d)?\s+([FW])(\d{2})\b/gi,
+      new RegExp(
+        "\\b" +
+          subjectPattern +
+          "\\s+" +
+          courseNumberPattern +
+          "(?:/" +
+          courseNumberPattern +
+          ")?\\s+([FW])(\\d{2})\\b",
+        "gi",
+      ),
     ),
   ];
   if (!matches.length && !shortTerms.length) return null;
@@ -58,7 +72,9 @@ export function termConfirmed(text, cfg) {
     matches.every(
       (m) =>
         (m[2] || m[3]) === cfg.start.slice(0, 4) &&
-        (m[1] || m[4]).toLowerCase().includes(season),
+        (season === "summer"
+          ? /spring|summer/i.test(m[1] || m[4])
+          : (m[1] || m[4]).toLowerCase() === season),
     )
   );
 }
@@ -68,12 +84,12 @@ export function parseDate(input, cfg, confirmed = false, release = false) {
   if (!s || invalid.test(s) || /\b(?:PST|PDT|UTC|GMT)\b/i.test(s)) return null;
   const dates = [
     ...s.matchAll(
-      /\b(20\d\d)[-\/](\d{1,2})[-\/](\d{1,2})\b|\b(Jan(?:uary)?|Feb(?:ruary)?|Mar(?:ch)?|Apr(?:il)?|May|Jun(?:e)?|Jul(?:y)?|Aug(?:ust)?|Sep(?:tember)?|Oct(?:ober)?|Nov(?:ember)?|Dec(?:ember)?)\.?\s+(\d{1,2})(?:st|nd|rd|th)?(?:,?\s+(20\d{2}))?\b/gi,
+      /\b(20\d\d)[-\/](\d{1,2})[-\/](\d{1,2})\b|\b(Jan(?:uary)?|Feb(?:ruary)?|Mar(?:ch)?|Apr(?:il)?|May|Jun(?:e)?|Jul(?:y)?|Aug(?:ust)?|Sep(?:tember)?|Oct(?:ober)?|Nov(?:ember)?|Dec(?:ember)?)\.?\s+(\d{1,2})(?:st|nd|rd|th)?(?:,?\s+(20\d{2}))?\b|\b(\d{1,2})(?:st|nd|rd|th)?\s+(Jan(?:uary)?|Feb(?:ruary)?|Mar(?:ch)?|Apr(?:il)?|May|Jun(?:e)?|Jul(?:y)?|Aug(?:ust)?|Sep(?:tember)?|Oct(?:ober)?|Nov(?:ember)?|Dec(?:ember)?)\.?(?:,?\s+(20\d{2}))?\b/gi,
     ),
   ];
   if (dates.length !== 1) return null;
   const m = dates[0];
-  const year = m[1] || m[6];
+  const year = m[1] || m[6] || m[9];
   if (!year && !confirmed) return null;
   const candidates = (
     year
@@ -83,8 +99,10 @@ export function parseDate(input, cfg, confirmed = false, release = false) {
     .map((y) =>
       safeDate(
         y,
-        m[2] ? +m[2] : months.indexOf(m[4].slice(0, 3).toLowerCase()) + 1,
-        +(m[3] || m[5]),
+        m[2]
+          ? +m[2]
+          : months.indexOf((m[4] || m[8]).slice(0, 3).toLowerCase()) + 1,
+        +(m[3] || m[5] || m[7]),
       ),
     )
     .filter((d) => d && (release || d >= cfg.start) && d <= cfg.finish);
@@ -113,7 +131,13 @@ export function course(text, cfg) {
   // the combined title (e.g. "All Sections of … - MATH 1ZB3").
   // Do not infer a member of a combined shell without that label or enrolment.
   const explicit = raw.match(
-    /\bALL SECTIONS OF\b[^,]*?\s[-–—]\s*([A-Z]{2,12})\s+(\d[A-Z][A-Z0-9]\d)(?=\s*(?:,|$|[-–—]))/,
+    new RegExp(
+      "\\bALL SECTIONS OF\\b[^,]*?\\s[-–—]\\s*(" +
+        subjectPattern +
+        ")\\s+(" +
+        courseNumberPattern +
+        ")(?=\\s*(?:,|$|[-–—]))",
+    ),
   );
   if (explicit) {
     const code = explicit[1] + " " + explicit[2];
@@ -123,31 +147,18 @@ export function course(text, cfg) {
       (cfg.discover ? code : "")
     );
   }
-  const s = raw
-    .replace(
-      /\b([A-Z]{2,12})\s+(\d[A-Z][A-Z0-9]\d)\s+AND\s+(\d[A-Z][A-Z0-9]\d)\b/g,
-      "$1 $2 $1 $3",
-    )
-    .replace(
-      /\b([A-Z]{2,12})\s+(\d[A-Z][A-Z0-9]\d)\s*\/\s*(\d[A-Z][A-Z0-9]\d)\b/g,
-      "$1 $2 $1 $3",
-    )
-    .replace(/[^A-Z0-9]+/g, " ")
-    .trim();
+  const candidates = courseCandidates(raw);
+  const s = raw.replace(/[^A-Z0-9]+/g, " ").trim();
   const matched = cfg.courses.filter((c) => {
     const parts = c.toUpperCase().match(/[A-Z0-9]+/g) || [];
     if (!parts.length) return false;
-    return new RegExp("(?:^| )" + parts.join(" *") + "(?: |$)").test(s);
+    return (
+      candidates.some((candidate) => key(candidate) === key(c)) ||
+      new RegExp("(?:^| )" + parts.join(" *") + "(?: |$)").test(s)
+    );
   });
   if (matched.length === 1) return excluded(matched[0]) ? "" : matched[0];
   if (matched.length || !cfg.discover) return "";
-  const candidates = [
-    ...new Set(
-      [...s.matchAll(/\b([A-Z]{2,12}) ?(\d[A-Z][A-Z0-9]\d)\b/g)].map(
-        (m) => m[1] + " " + m[2],
-      ),
-    ),
-  ];
   if (candidates.length !== 1) return "";
   const code = candidates[0];
   return excluded(code) ? "" : code;
@@ -157,9 +168,11 @@ export function course(text, cfg) {
 export function navigationTargets(page, cfg, source) {
   if (page.status !== "visible") return [];
   const context =
-    source === "Avenue" && course(page.title, cfg)
-      ? page.title
-      : [page.title, ...(page.headings || [])].join(" ");
+    source === "Avenue" && page.verifiedCourse
+      ? page.verifiedCourse
+      : source === "Avenue" && course(page.title, cfg)
+        ? page.title
+        : [page.title, ...(page.headings || [])].join(" ");
   const selected = termConfirmed(page.selectedTerm || "", cfg);
   return (page.navigation || []).filter((item) => {
     const label = item.courseHome ? item.title : context;
@@ -176,12 +189,33 @@ export function navigationTargets(page, cfg, source) {
     return source === "Avenue" || term === true;
   });
 }
-function kind(title, source) {
+function kind(title, source, quizList = false) {
   if (source === "Mosaic") return "Class";
-  if (/\bfinal\b/i.test(title)) return "Final";
-  if (/\bmidterm\b/i.test(title)) return "Midterm";
-  if (/\b(quiz|test|exam)\b/i.test(title)) return "Test";
+  const exam = /\b(?:exam(?:ination)?|test|quiz)\b/i;
+  if (
+    /\b(?:practice|sample|study guide|review sheet|rubric|instructions)\b/i.test(
+      title,
+    ) &&
+    !quizList
+  )
+    return "Assignment";
+  // "Final report", "final project", and "midterm reflection" are not exams.
+  if (/\bfinal\b/i.test(title) && (exam.test(title) || /^final$/i.test(title)))
+    return "Final";
+  if (
+    /\bmid[ -]?term\b/i.test(title) &&
+    (exam.test(title) || /^mid[ -]?term(?:\s+\d+)?$/i.test(title))
+  )
+    return "Midterm";
   if (/\b(syllabus|course outline)\b/i.test(title)) return "Syllabus";
+  if (
+    quizList ||
+    (exam.test(title) &&
+      !/\b(?:practice|sample|study guide|review sheet|rubric|instructions)\b/i.test(
+        title,
+      ))
+  )
+    return "Test";
   return "Assignment";
 }
 function hash(s) {
@@ -398,7 +432,7 @@ export function discoverPage(page, cfg, source) {
         ]);
         if (ci >= 0) for (const row of table.rows) push(cell(row, ci));
       }
-    } else push(context);
+    } else if (page.pageKind !== "roster") push(context);
   }
   if (source === "Avenue" || source === "ChildsMath")
     for (const item of page.navigation || []) {
@@ -421,10 +455,14 @@ export function parsePage(page, cfg, source) {
     source === "Avenue" && page.pageKind === "dates"
       ? course(page.title, cfg)
       : "";
-  const titleTerm = listCourse ? termConfirmed(page.title, cfg) : null;
+  const labelled = source === "Avenue" ? course(page.title, cfg) : "";
+  const titleTerm =
+    labelled || page.verifiedCourse ? termConfirmed(page.title, cfg) : null;
   if (
     page.verifiedCourse &&
-    (listCourse !== page.verifiedCourse || titleTerm === false)
+    (titleTerm === false ||
+      (labelled && labelled !== page.verifiedCourse) ||
+      (page.pageKind === "dates" && listCourse !== page.verifiedCourse))
   )
     return [];
   const confirmed = page.verifiedCourse
@@ -433,7 +471,11 @@ export function parsePage(page, cfg, source) {
       ? titleTerm
       : termConfirmed(page.selectedTerm || contextText, cfg);
   if (confirmed === false) return [];
-  const context = listCourse || course(contextText, cfg);
+  const context = page.verifiedCourse || listCourse || course(contextText, cfg);
+  const quizList =
+    source === "Avenue" &&
+    (page.assessmentKind === "quiz" ||
+      /^Quizzes\s*[-:]|[-:]\s*Quizzes$/i.test(page.title));
   const out = [];
   if (source === "Mosaic")
     for (const event of page.grid || []) {
@@ -480,26 +522,34 @@ export function parsePage(page, cfg, source) {
     }
     const h = table.headers;
     const ni = field(h, [
-      /^(assignment|quiz|test|name|title|item|event|assessment|activity|folder)( name)?$/i,
+      /^(assignment|quiz|test|name|title|item|event|assessment|activity|folder|task|deliverable|submission|project|lab report|discussion(?: topic)?|presentation|report|reading)( name| title)?$/i,
     ]);
     const ci = field(h, [/^course(?: code| name)?$/i, /^subject$/i]);
     const dueColumn = field(h, [
-      /^(due(?: date| time)?|deadline)( (?:and|&) time)?$/i,
+      /^(due(?: date)?|deadline(?: date)?|submission date)( (?:and|&) time)?$/i,
     ]);
     const di =
       dueColumn >= 0
         ? dueColumn
-        : field(h, [/^(closes?|end date)( (?:and|&) time)?$/i]);
+        : field(h, [
+            /^(closes?(?: date)?|end date|available until)( (?:and|&) time)?$/i,
+          ]);
+    const ti = field(h, [/^(?:due|deadline|end|closing|submission) time$/i]);
     const ai = field(h, [
-      /^(assigned|release|open|start|available|posted)( date|s)?$/i,
+      /^(assigned|release|open|opens|start|available|available from|posted)( date|s)?$/i,
     ]);
     if (ni < 0 || di < 0) continue;
     for (const row of table.rows) {
       const rowCourse = course(cell(row, ci), cfg);
-      if (listCourse && rowCourse && rowCourse !== listCourse) continue;
-      const c = listCourse || rowCourse || context;
+      const owner = page.verifiedCourse || listCourse;
+      if (owner && rowCourse && rowCourse !== owner) continue;
+      const c = owner || rowCourse || context;
       const title = cell(row, ni).trim().slice(0, 160);
-      const due = parseDate(cell(row, di), cfg, confirmed === true);
+      const due = parseDate(
+        [cell(row, di), cell(row, ti)].filter(Boolean).join(" "),
+        cfg,
+        confirmed === true,
+      );
       const release =
         ai >= 0 && cell(row, ai)
           ? parseDate(cell(row, ai), cfg, confirmed === true, true)
@@ -512,7 +562,7 @@ export function parsePage(page, cfg, source) {
         (release && release.date > due.date)
       )
         continue;
-      const type = kind(title, source);
+      const type = kind(title, source, quizList);
       if (type === "Syllabus") continue;
       out.push({
         course: c,
@@ -534,7 +584,7 @@ export function parsePage(page, cfg, source) {
     const m =
       source === "Avenue"
         ? line.match(
-            /^([\s\S]{1,160}?)\s+(?:Due on|Ends on|End Date:)\s*([^\r\n]+)(?:[\r\n][\s\S]*)?$/i,
+            /^([\s\S]{1,160}?)\s+(?:Due on|Due date:|Due:|Deadline:|Ends on|End Date:|Available until|Closes on)\s*([^\r\n]+)(?:[\r\n][\s\S]*)?$/i,
           )
         : source === "ChildsMath"
           ? line.match(
@@ -547,12 +597,13 @@ export function parsePage(page, cfg, source) {
   if (source !== "Mosaic")
     for (const card of [...(page.cards || []), ...lineCards]) {
       const cardCourse = course(card.course, cfg);
-      if (listCourse && cardCourse && cardCourse !== listCourse) continue;
-      const c = listCourse || cardCourse || context;
+      const owner = page.verifiedCourse || listCourse;
+      if (owner && cardCourse && cardCourse !== owner) continue;
+      const c = owner || cardCourse || context;
       const title = card.title.trim().slice(0, 160);
       const due = parseDate(card.due, cfg, confirmed === true);
       if (!c || !title || !due || invalid.test(title)) continue;
-      const type = kind(title, source);
+      const type = kind(title, source, quizList);
       if (type === "Syllabus") continue;
       const release = card.release
         ? parseDate(card.release, cfg, confirmed === true, true)

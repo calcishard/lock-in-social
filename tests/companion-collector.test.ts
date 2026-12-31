@@ -186,3 +186,46 @@ test("Avenue selects the configured winter term and reads full accessible roster
     cleanup();
   }
 });
+
+test("Avenue collects classic and modern material links without following assessment attempts or other courses", async () => {
+  const base = "https://avenue.cllmcmaster.ca";
+  const cleanup = fixture(base + "/d2l/le/lessons/123", "Content", {
+    "a[href]": [
+      anchor(
+        base + "/d2l/le/lessons/123/topics/456",
+        "Practice exam guide",
+        true,
+      ),
+      anchor(
+        base + "/d2l/le/content/123/viewContent/457/View",
+        "Assignment instructions",
+        true,
+      ),
+      anchor(base + "/d2l/le/lessons/999/topics/456", "Other course", true),
+      anchor(
+        base + "/d2l/lms/quizzing/user/quiz_attempt.d2l?ou=123",
+        "Start attempt",
+        true,
+      ),
+      anchor("https://example.com/homework", "External homework", true),
+    ],
+  });
+  try {
+    const page = await collectVisible("Avenue");
+    assert.deepEqual(
+      page.materials?.map((x) => x.title),
+      ["Practice exam guide", "Assignment instructions"],
+    );
+    const results = parsePage(
+      { ...page, verifiedCourse: "CHEMENG 3L03" },
+      { courses: ["CHEMENG 3L03"], start: "2027-01-01", finish: "2027-04-30" },
+      "Avenue",
+    );
+    assert.deepEqual(
+      results.map((x) => x.type),
+      ["Material", "Material"],
+    );
+  } finally {
+    cleanup();
+  }
+});

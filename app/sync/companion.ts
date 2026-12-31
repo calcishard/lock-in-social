@@ -1,3 +1,4 @@
+import { isCourseCode } from "@/extension/course-code";
 import { excludedCourse, itemKey } from "@/app/sync/exclusions";
 import { defaultTimes } from "@/app/planner/study-plan";
 import { type Data, type Item, isWork, validTermDate } from "@/app/model";
@@ -155,12 +156,11 @@ export function validated(raw: CourseRecord, source: Source, data: Data): Item {
   return item;
 }
 
-const mcmasterCode = /^[A-Z]{2,12} \d[A-Z][A-Z0-9]\d$/;
 export function addDiscoveredCourse(data: Data, code: string): Data {
   if (
     !data.autoCourses ||
     typeof code !== "string" ||
-    !mcmasterCode.test(code) ||
+    !isCourseCode(code) ||
     excludedCourse(data, code) ||
     data.courses.length >= 16 ||
     data.courses.some(
@@ -273,7 +273,7 @@ export function validateReports(reports: Report[]) {
         (!Array.isArray(report.courses) ||
           report.courses.length > 16 ||
           !report.courses.every(
-            (c) => typeof c === "string" && mcmasterCode.test(c),
+            (c) => typeof c === "string" && isCourseCode(c),
           ))) ||
       (report.outcome !== "partial" &&
         (report.items.length || report.courses?.length))

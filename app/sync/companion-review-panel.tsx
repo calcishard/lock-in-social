@@ -1,3 +1,4 @@
+import { isZeroUnitCourse } from "@/extension/course-code";
 import { post } from "@/app/client";
 import { clock } from "@/app/dates";
 import type { Data } from "@/app/model";
@@ -31,8 +32,7 @@ function Review({ draft, refresh }: { draft: Draft; refresh: () => void }) {
   const [itemChoices, setItems] = useState<Record<string, boolean>>({});
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState("");
-  const courseOn = (c: string) =>
-    courseChoices[c] ?? !/^[A-Z]+ \d[A-Z][A-Z0-9]0$/.test(c);
+  const courseOn = (c: string) => courseChoices[c] ?? !isZeroUnitCourse(c);
   const itemOn = (k: string) => itemChoices[k] !== false;
   const count = allRows.filter(
     (i) => courseOn(i.course) && itemOn(reviewKey(i)),
