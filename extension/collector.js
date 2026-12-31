@@ -581,7 +581,10 @@ export async function collectVisible(
         ((/^Course Information$/i.test(label) && !u.search) ||
           (/^Important Dates$/i.test(label) &&
             [...u.searchParams].every(
-              ([k, v]) => k === "comp" && /^\d{1,3}$/.test(v),
+              // ChildsMath uses both numeric component IDs and the
+              // literal dates selector. Allow only this named listing.
+              ([k, v]) =>
+                k === "comp" && (/^\d{1,3}$/.test(v) || v === "dates"),
             )));
       if (courseHome || info)
         navigation.push({

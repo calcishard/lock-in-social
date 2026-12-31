@@ -326,3 +326,89 @@ test("Modern Lessons reads same-origin visible iframe topic links and rejects cr
     cleanup();
   }
 });
+
+test("ChildsMath recognizes the named dates component and reads the winter Important Dates list", async () => {
+  const base = "https://www.childsmath.ca/childsa/forms/1zStuff/announce.php";
+  const links = [
+    anchor(base + "?comp=dates", "Important Dates", true),
+    anchor(base + "?comp=answers", "Important Dates", true),
+    anchor(base + "?comp=dates&token=hidden", "Important Dates", true),
+  ];
+  const dates = [
+    "January 15th",
+    "January 22nd",
+    "January 29th",
+    "February 5th",
+    "February 26th",
+    "March 5th",
+    "March 12th",
+    "March 26th",
+    "April 2nd",
+  ];
+  const rows = dates
+    .map(
+      (d, i) =>
+        "Assignment #" +
+        (i + 1) +
+        ": 11:59pm on Friday " +
+        d +
+        ", 2027 (" +
+        (i < 7 ? "EST" : "EDT") +
+        ")",
+    )
+    .concat([
+      "Test #1: Tuesday February 9th, 2027",
+      "Test #2: Tuesday March 16th, 2027",
+    ]);
+  const panel = {
+    innerText:
+      "ChildsMath Math 1AA3/1ZB3 W27\nImportant Dates\nAssignment Due Dates\n" +
+      rows.join("\n"),
+    getClientRects: () => [1],
+    querySelectorAll: (s: string) =>
+      s === "li"
+        ? rows.map((innerText) => ({
+            innerText,
+            getClientRects: () => [1],
+          }))
+        : [],
+  };
+  const cleanup = fixture(
+    base,
+    "Course Information",
+    { "a[href]": links },
+    panel,
+  );
+  try {
+    const page = await collectVisible("ChildsMath");
+    assert.deepEqual(
+      page.navigation?.map((x) => x.href),
+      [base + "?comp=dates"],
+    );
+    const cfg = {
+      courses: ["MATH 1ZB3"],
+      start: "2027-01-04",
+      finish: "2027-04-22",
+    };
+    const items = parsePage(page, cfg, "ChildsMath");
+    assert.equal(items.length, 11);
+    assert.equal(
+      items.filter((x) => x.type === "Assignment" && x.time === "23:59").length,
+      9,
+    );
+    assert.deepEqual(
+      items.filter((x) => x.type === "Test").map((x) => [x.date, x.time]),
+      [
+        ["2027-02-09", ""],
+        ["2027-03-16", ""],
+      ],
+    );
+    assert.equal(new Set(items.map((x) => x.sourceId)).size, 11);
+    assert.equal(
+      items.every((x) => x.course === "MATH 1ZB3"),
+      true,
+    );
+  } finally {
+    cleanup();
+  }
+});

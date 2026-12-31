@@ -217,19 +217,29 @@ test("paired browser automatically checks new portal work with all tabs closed",
           [],
         );
       } else {
-        assert.equal(url, childPath(selected) + "announce.php");
-        fixture(
-          url,
-          "Course Information",
-          [],
-          [],
-          [],
-          selected +
-            " F26\nImportant Dates\n" +
-            (portals.get("ChildsMath|" + selected) || [])
-              .map((i) => i.title + ": " + due(i))
-              .join("\n"),
-        );
+        const info = childPath(selected) + "announce.php";
+        assert.ok(url === info || url === info + "?comp=dates");
+        if (url === info)
+          fixture(
+            url,
+            "Course Information",
+            [selected + " F26"],
+            [element("Important Dates", info + "?comp=dates")],
+            [],
+          );
+        else
+          fixture(
+            url,
+            "Course Information",
+            [],
+            [],
+            [],
+            selected +
+              " F26\nImportant Dates\n" +
+              (portals.get("ChildsMath|" + selected) || [])
+                .map((i) => i.title + ": " + due(i))
+                .join("\n"),
+          );
       }
     } else
       throw Error("Mosaic should not be checked within its daily interval");
