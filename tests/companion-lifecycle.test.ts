@@ -1,0 +1,42 @@
+import assert from "node:assert/strict";
+import test from "node:test";
+const S="https://lock-in.example.invalid";
+test("12 pairing requires consent; revoked device stops before portals and clears only extension state",async()=>{
+  const storage:Record<string,any>={};
+  const tabs=new Map<number,any>([[1,{id:1,url:S,status:"complete",active:true}],[2,{id:2,url:"https://avenue.cllmcmaster.ca/d2l/home",status:"complete",active:true}]]);
+  let next=3, alarm=false, status=200, visits=0;
+  const events:Record<string,any>={};
+  const event=(name:string)=>({addListener:(cb:any)=>events[name]=cb});
+  const cfg={handle:"fixture",protocol:2,semesterId:"term",syncConfigVersion:1,courses:["CS 101"],start:"2027-01-01",finish:"2027-04-30",scanToken:"token"};
+  const chrome={
+    runtime:{id:"fixture",onMessage:event("message"),onStartup:event("startup"),onInstalled:event("installed")},
+    action:{setIcon:async()=>{}},
+    storage:{local:{get:async()=>structuredClone(storage),set:async(v:any)=>Object.assign(storage,structuredClone(v)),remove:async(keys:string[])=>{for(const k of keys)delete storage[k]}}},
+    alarms:{get:async()=>alarm?{periodInMinutes:30}:undefined,create:async()=>{alarm=true},clear:async()=>{alarm=false},onAlarm:event("alarm")},
+    tabs:{query:async()=>[...tabs.values()],get:async(id:number)=>tabs.get(id),create:async({url,active}:any)=>{if(!url.startsWith(S))visits++;const t={id:next++,url,status:"complete",active};tabs.set(t.id,t);return t;},remove:async(id:number)=>{tabs.delete(id);}},
+    scripting:{executeScript:async({args}:any)=>{const [action]=args;if(action==="appearance")return [{result:{ok:true,payload:{theme:"Sakura"}}}];if(action==="pair")return [{result:{ok:true,status:200}}];return [{result:status===200?{ok:true,status:200,payload:cfg}:{ok:false,status,payload:status===403?{code:"PAIRING_REVOKED",message:"Pairing revoked."}:null}}];}}
+  };
+  Object.defineProperty(globalThis,"chrome",{value:chrome,configurable:true});
+  try{
+    await import("../extension/worker.js");
+    const msg=(type:string,extra:any={})=>new Promise<any>(resolve=>events.message({type,...extra},{id:"fixture"},resolve));
+    const idle=async()=>{for(let i=0;i<100;i++){if(!(await msg("state")).running)return;await new Promise(r=>setTimeout(r,10));}throw Error("worker did not settle")};
+    assert.equal((await msg("pair")).ok,true);
+    assert.equal(alarm,false,"pairing alone must not opt in");
+    await msg("settings",{automatic:true,follow:true});
+    assert.equal(alarm,true);
+    status=0;
+    events.alarm({name:"lock-in-companion"});
+    await idle();
+    assert.equal(storage.handle,"fixture","offline must not erase pairing");
+    assert.equal(visits,0);
+    status=403;
+    events.alarm({name:"lock-in-companion"});
+    await idle();
+    assert.equal(storage.handle,undefined);
+    assert.equal(storage.device,undefined);
+    assert.equal(alarm,false);
+    assert.equal(visits,0);
+    assert.ok(tabs.has(2),"student tab stays open");
+  }finally{Reflect.deleteProperty(globalThis,"chrome")}
+});
