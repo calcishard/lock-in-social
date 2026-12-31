@@ -641,3 +641,48 @@ test("Avenue uses confirmed listing course, not unrelated global navigation head
     "2026-10-11",
   );
 });
+
+test("withdrawn deadline is persisted when no coursework changed", () => {
+  const report = (date: string) =>
+    ingestCompanion(current, [
+      {
+        source: "Avenue",
+        outcome: "partial",
+        items: [
+          {
+            course: config.courses[0],
+            title: "Assignment 1",
+            type: "Assignment",
+            sourceId: "assignment1",
+            assigned: "2027-01-05",
+            date,
+            time: "23:59",
+          },
+        ],
+      },
+    ]);
+  let current = base();
+  // Model the route's conditional persistence and reload the serialized snapshot.
+  function commit(date: string) {
+    const result = report(date);
+    if (result.changed) current = JSON.parse(JSON.stringify(result.data));
+    return result;
+  }
+  commit("2027-01-15");
+  current.items[0].notes = "Keep my notes";
+  current.items[0].done = 20;
+  commit("2027-01-22");
+  assert.equal(current.conflicts?.[0].incoming.date, "2027-01-22");
+  const reversed = commit("2027-01-15");
+  const { added, updated, held } = reversed.receipts[0];
+  assert.deepEqual([added, updated, held], [0, 0, 0]);
+  assert.equal(
+    reversed.changed,
+    true,
+    "conflict-only changes must trigger a write",
+  );
+  assert.deepEqual(current.conflicts, []);
+  assert.equal(current.items[0].notes, "Keep my notes");
+  assert.equal(current.items[0].done, 20);
+  assert.equal(commit("2027-01-15").changed, false);
+});

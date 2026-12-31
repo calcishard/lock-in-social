@@ -120,3 +120,27 @@ test("streaming JSON reader rejects oversized and malformed payloads", async () 
     status: 400,
   });
 });
+
+test("a stale second tab cannot approve a withdrawn deadline, but independent notes survive", () => {
+  const base = plan();
+  const old = base.items[0];
+  const incoming = { ...old, date: "2027-01-15", external: "source-a" };
+  base.conflicts = [{ oldId: old.id, incoming }];
+  const draft = structuredClone(base);
+  draft.items[0].date = incoming.date;
+  draft.conflicts = [];
+  const withdrawn = { ...base, conflicts: [] };
+  assert.equal(reconcile(base, draft, withdrawn), null);
+  const replacement = {
+    ...base,
+    conflicts: [
+      { oldId: old.id, incoming: { ...incoming, date: "2027-01-22" } },
+    ],
+  };
+  assert.equal(reconcile(base, draft, replacement), null);
+  const withNote = structuredClone(base);
+  withNote.items[0].notes = "Do not lose this note";
+  const merged = reconcile(base, draft, withNote);
+  assert.equal(merged?.items[0].date, incoming.date);
+  assert.equal(merged?.items[0].notes, withNote.items[0].notes);
+});

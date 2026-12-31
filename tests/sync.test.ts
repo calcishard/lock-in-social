@@ -2,7 +2,7 @@ import { parseCalendar } from "@/app/sync/imports";
 import assert from "node:assert/strict";
 import test from "node:test";
 import { newItem } from "@/app/model";
-import { merge } from "@/app/sync/merge";
+import { changeKey, merge } from "@/app/sync/merge";
 import { parseImportantDates } from "@/app/sync/childsmath";
 import { semester, monday } from "./semester";
 const assignment = {
@@ -76,4 +76,26 @@ test("calendar recurrence stays scoped to the course and skips cancelled events"
     ],
   );
   assert.equal(merge(semester(), [...entries, ...entries]).added, 2);
+});
+
+test("a later date replaces the suggestion, absence does not withdraw it, and dismissed reports do not recur", () => {
+  const base = merge(semester(), [assignment]).data;
+  const b = { ...assignment, date: "2027-01-15" };
+  const c = { ...assignment, date: "2027-01-20" };
+  const held = merge(base, [b]);
+  assert.equal(held.changed, true);
+  assert.equal(merge(held.data, []).changed, false);
+  const latest = merge(held.data, [c]);
+  assert.equal(latest.changed, true);
+  assert.deepEqual(
+    latest.data.conflicts.map((q) => q.incoming.date),
+    [c.date],
+  );
+  assert.equal(merge(latest.data, [c]).changed, false);
+  const dismissed = {
+    ...latest.data,
+    conflicts: [],
+    items: [{ ...latest.data.items[0], ignoredChange: changeKey(c) }],
+  };
+  assert.equal(merge(dismissed, [c]).changed, false);
 });
