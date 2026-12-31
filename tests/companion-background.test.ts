@@ -196,6 +196,8 @@ test("paired browser automatically checks new portal work with all tabs closed",
   let childHasImportantDates = true;
   let mosaicSignedIn = false;
   let loseMiddleAck = false;
+  let rejectStorage = false;
+  let rejectedUploads = 0;
   async function collect(url: string, source: string, expand: boolean) {
     const u = new URL(url);
     const path = u.pathname;
@@ -422,6 +424,10 @@ test("paired browser automatically checks new portal work with all tabs closed",
             ];
           if (action === "pair") return [{ result: { ok: true } }];
           assert.equal(action, "sync");
+          if (rejectStorage && payload.batch.source === "Avenue") {
+            rejectedUploads++;
+            return [{ result: { ok: false, status: 413, payload: { message: "Scan storage limit reached" } } }];
+          }
           const previous = read();
           const accepted = acceptBatch(previous, payload.device, payload.batch);
           const result = { ...accepted, receipts: [accepted.receipt] };
@@ -667,6 +673,13 @@ test("paired browser automatically checks new portal work with all tabs closed",
       !read().items.some((i) => i.title === "Disabled source assignment"),
     );
     assert.deepEqual([...tabs], studentTabs);
+    rejectStorage = true;
+    await message("settings", { automatic: true, follow: true });
+    await tick(480);
+    assert.equal(rejectedUploads, 1);
+    assert.equal(storage.pendingBatches.Avenue.length, 0, "permanent rejection removes the retry queue");
+    await tick(510);
+    assert.equal(rejectedUploads, 1, "automatic checks do not repeatedly submit a permanently rejected scan");
     tabs.clear();
     staleTabs.clear();
     await message("settings", { automatic: false, follow: true });

@@ -341,3 +341,40 @@ test("14 collapsed sample group is expanded only on a temporary tab; leaves are 
     close();
   }
 });
+
+test("13 a temporarily disabled Load More is not a terminal page", async () => {
+  const { doc, close } = dom("avenue.html", "https://avenue.cllmcmaster.ca/d2l/le/content/123/Home");
+  try {
+    const panel = doc.getElementById("panel")!;
+    doc.getElementById("lectures")!.setAttribute("aria-selected", "false");
+    doc.getElementById("toc")!.setAttribute("aria-selected", "true");
+    panel.setAttribute("aria-labelledby", "toc");
+    panel.innerHTML = doc.getElementById("toc-fixture")!.innerHTML;
+    const more = doc.getElementById("more") as HTMLButtonElement;
+    more.disabled = true;
+    more.onclick = () => {
+      more.remove();
+      for (let i = 96; i <= 107; i++)
+        panel.insertAdjacentHTML("beforeend", '<a href="/d2l/le/content/123/viewContent/' + i + '/View">Topic ' + i + '</a>');
+    };
+    setTimeout(() => { more.disabled = false; }, 650);
+    const page = await collectVisible("Avenue", true, data.start);
+    assert.equal(page.materials?.length, 107);
+    assert.deepEqual(page.coverageReasons, []);
+  } finally { close(); }
+});
+
+test("13 a permanently disabled Load More reports incomplete coverage", async () => {
+  const { doc, close } = dom("avenue.html", "https://avenue.cllmcmaster.ca/d2l/le/content/123/Home");
+  try {
+    const panel = doc.getElementById("panel")!;
+    doc.getElementById("lectures")!.setAttribute("aria-selected", "false");
+    doc.getElementById("toc")!.setAttribute("aria-selected", "true");
+    panel.setAttribute("aria-labelledby", "toc");
+    panel.innerHTML = doc.getElementById("toc-fixture")!.innerHTML;
+    (doc.getElementById("more") as HTMLButtonElement).disabled = true;
+    const page = await collectVisible("Avenue", true, data.start);
+    assert.equal(page.materials?.length, 95);
+    assert.ok(page.coverageReasons?.some(r => /pagination|content index/i.test(r)));
+  } finally { close(); }
+});
