@@ -307,3 +307,66 @@ test("course assessment formats distinguish final projects and named quizzes fro
     0,
   );
 });
+
+test("Winter pre-semester import preserves the published section outlines with no released assignment records", () => {
+  const a = roster("COMPSCI 1DM3");
+  const shared = {
+    title:
+      "MATH 1AA3:All Sections of Math 1AA3 and 1ZB3 - MATH 1ZB3, 2027 Winter",
+    href: origin + "/d2l/home/456",
+    courseHome: true,
+  };
+  a.navigation.push(shared);
+  assert.deepEqual(discoverPage(a, cfg, "Avenue"), [
+    "COMPSCI 1DM3",
+    "MATH 1ZB3",
+  ]);
+  const scoped = { ...cfg, excludedCourses: ["MATH 1ZB3"] };
+  const courses = discoverPage(a, scoped, "Avenue");
+  assert.deepEqual(courses, ["COMPSCI 1DM3"]);
+  const page = {
+    ...materials("COMPSCI 1DM3"),
+    materials: [
+      {
+        title: "C01-C03-outline",
+        href: origin + "/d2l/le/content/123/viewContent/456/View",
+      },
+      {
+        title: "C02-C04-outline",
+        href: origin + "/d2l/le/content/123/viewContent/457/View",
+      },
+    ],
+  };
+  const items = parsePage(page, scoped, "Avenue");
+  assert.equal(items.length, 2);
+  assert.ok(items.every((i) => i.type === "Syllabus"));
+  assert.equal(
+    parsePage({ ...dates("COMPSCI 1DM3"), tables: [] }, scoped, "Avenue")
+      .length,
+    0,
+  );
+  const reports: Report[] = [
+    {
+      source: "Avenue",
+      outcome: "partial",
+      courses,
+      items: items as Report["items"],
+    },
+    { source: "Mosaic", outcome: "unavailable", courses: [], items: [] },
+    { source: "ChildsMath", outcome: "unavailable", courses: [], items: [] },
+  ];
+  const draft = stageCompanion(
+    { ...base(), blockedCourses: ["MATH 1ZB3"] },
+    reports,
+  );
+  assert.deepEqual(reviewCourses(draft.data.companionDraft!), courses);
+  const result = approveCompanion(
+    draft.data,
+    draft.data.companionDraft!.id,
+    [],
+    [],
+  );
+  assert.equal(result.data.items.length, 2);
+  assert.ok(valid(result.data));
+  assert.equal(ingestCompanion(result.data, reports).data.items.length, 2);
+});

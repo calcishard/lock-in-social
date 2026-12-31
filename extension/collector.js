@@ -63,9 +63,9 @@ export async function collectVisible(
       .slice(0, n);
   // Prioritize the actual roster and navigation component trees over unrelated
   // homepage widgets. The old breadth-first cap never reached enrollment cards.
-  function shadowRoots() {
+  function shadowRoots(rootDocument = document) {
     const roots = [],
-      urgent = [document],
+      urgent = [rootDocument],
       other = [],
       seen = new Set();
     while ((urgent.length || other.length) && roots.length < 450) {
@@ -398,7 +398,23 @@ export async function collectVisible(
   const materials = [];
   if (source === "Avenue" && /\/d2l\/le\/(?:content|lessons)\//.test(path)) {
     const owner = path.match(/^\/d2l\/le\/(?:content|lessons)\/(\d+)\b/)?.[1];
-    for (const a of all("a[href]").slice(0, 500)) {
+    const links = all("a[href]");
+    // Modern Lessons renders the visible topic tree in a same-origin iframe.
+    // Read only its ordinary topic links, not embedded documents or assessments.
+    if (owner && /^\/d2l\/le\/lessons\/\d+\/?$/.test(path)) {
+      for (const frame of all("iframe").slice(0, 12)) {
+        try {
+          const doc = frame.contentDocument;
+          if (!doc || doc.location?.origin !== location.origin) continue;
+          for (const root of shadowRoots(doc))
+            for (const link of root.querySelectorAll("a[href]"))
+              if (visible(link)) links.push(link);
+        } catch {
+          // Cross-origin frames are outside the collector's scope.
+        }
+      }
+    }
+    for (const a of [...new Set(links)].slice(0, 500)) {
       const url = safeHref(a),
         name = text(a, 160);
       if (

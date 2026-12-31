@@ -626,9 +626,12 @@ export function parsePage(page, cfg, source) {
       const url = safeLink(link.href, source);
       const title = link.title.trim().slice(0, 160);
       if (!url || !title) continue;
-      const type = /syllabus|course outline/i.test(title)
-        ? "Syllabus"
-        : "Material";
+      const type =
+        /\bsyllabus\b|\bcourse[ _-]+outline\b|^(?:C\d{2}[-_ ]?)*[-_ ]*outline(?:\.pdf)?$/i.test(
+          title,
+        )
+          ? "Syllabus"
+          : "Material";
       out.push({
         course: context,
         title,

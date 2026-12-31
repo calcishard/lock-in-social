@@ -232,7 +232,7 @@ function revisitUrl(url, source, page) {
     const title = [page.title, ...page.headings].join(" ");
     if (
       source === "Avenue" &&
-      !/^\/d2l\/(?:home(?:\/\d+)?\/?|le\/content\/\d+\/Home|le\/lessons\/\d+|lms\/dropbox\/user\/folders_list\.d2l|lms\/quizzing\/user\/quizzes_list\.d2l)$/i.test(
+      !/^\/d2l\/(?:home(?:\/\d+)?\/?|le\/content\/\d+\/Home|le\/lessons\/\d+|lms\/dropbox\/(?:user\/folders_list|dropbox)\.d2l|lms\/quizzing\/(?:user\/quizzes_list|quizzing)\.d2l)$/i.test(
         u.pathname,
       )
     )

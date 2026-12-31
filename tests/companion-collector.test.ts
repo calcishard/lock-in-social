@@ -229,3 +229,89 @@ test("Avenue collects classic and modern material links without following assess
     cleanup();
   }
 });
+
+test("Winter course outline filenames are imported as syllabus links from the actual classic content layout", async () => {
+  const base = "https://avenue.cllmcmaster.ca";
+  const cleanup = fixture(
+    base + "/d2l/le/content/123/Home",
+    "Content - COMPSCI 1DM3:Discrete Mathematics for Computer Science",
+    {
+      "a[href]": [
+        anchor(
+          base + "/d2l/le/content/123/viewContent/456/View",
+          "C01-C03-outline",
+          true,
+        ),
+        anchor(
+          base + "/d2l/le/content/123/viewContent/457/View",
+          "C02-C04-outline",
+          true,
+        ),
+      ],
+    },
+  );
+  try {
+    const page = await collectVisible("Avenue");
+    const cfg = {
+      courses: ["COMPSCI 1DM3"],
+      start: "2027-01-04",
+      finish: "2027-04-30",
+    };
+    const items = parsePage(
+      { ...page, verifiedCourse: "COMPSCI 1DM3" },
+      cfg,
+      "Avenue",
+    );
+    assert.deepEqual(
+      items.map((x) => [x.title, x.type, x.course]),
+      [
+        ["C01-C03-outline", "Syllabus", "COMPSCI 1DM3"],
+        ["C02-C04-outline", "Syllabus", "COMPSCI 1DM3"],
+      ],
+    );
+  } finally {
+    cleanup();
+  }
+});
+
+test("Modern Lessons reads same-origin visible iframe topic links and rejects cross-course, external and hidden targets", async () => {
+  const base = "https://avenue.cllmcmaster.ca";
+  const link = (path: string, name: string, shown = true) =>
+    anchor(base + path, name, shown);
+  const frame = (origin: string, links: unknown[]) => ({
+    getClientRects: () => [1],
+    contentDocument: {
+      location: { origin },
+      querySelectorAll: (s: string) => (s === "a[href]" ? links : []),
+    },
+  });
+  const cleanup = fixture(base + "/d2l/le/lessons/123", "Content", {
+    iframe: [
+      frame(base, [
+        link("/d2l/le/lessons/123/topics/456", "Lecture recordings"),
+        link("/d2l/le/lessons/123/topics/457", "Lecture notes"),
+        link("/d2l/le/lessons/999/topics/458", "Other course"),
+        link("/d2l/le/lessons/123/topics/459", "Hidden", false),
+        link("/d2l/lms/quizzing/user/quiz_attempt.d2l?ou=123", "Start attempt"),
+      ]),
+      frame("https://example.com", [
+        link("/d2l/le/lessons/123/topics/999", "Unsafe frame"),
+      ]),
+    ],
+  });
+  try {
+    const page = await collectVisible("Avenue");
+    assert.deepEqual(
+      page.materials?.map((x) => x.title),
+      ["Lecture recordings", "Lecture notes"],
+    );
+    const items = parsePage(
+      { ...page, verifiedCourse: "COMPSCI 1DM3" },
+      { courses: ["COMPSCI 1DM3"], start: "2027-01-04", finish: "2027-04-30" },
+      "Avenue",
+    );
+    assert.equal(items.length, 2);
+  } finally {
+    cleanup();
+  }
+});
