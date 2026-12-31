@@ -79,7 +79,14 @@ export async function PUT(req: Request) {
       i.checkedAt = saved?.checkedAt;
     }
   }
-  const result = await write(old, data);
+  let result: Awaited<ReturnType<typeof write>>;
+  try {
+    result = await write(old, data);
+  } catch (error) {
+    if (error instanceof Error && error.message === "Storage limit reached")
+      return json({ message: "Planner storage limit reached." }, 413);
+    throw error;
+  }
   if (result) {
     const names = medals
       .filter(([key]) => data.earned?.[key] && !old.data.earned?.[key])

@@ -158,9 +158,14 @@ export function ingestChilds(
     }
   }
   const rows = [...records.values()].filter((i): i is Item => !!i);
-  const { data: next, added, updated } = merge(data, rows, false, catalog);
+  const {
+    data: next,
+    added,
+    updated,
+    changed,
+  } = merge(data, rows, false, catalog);
   const at = new Date().toISOString();
-  if (added + updated) next.sync = at;
+  if (changed) next.sync = at;
   const status: ChildsCheck = {
     at,
     outcome: skipped ? "partial" : outcome,

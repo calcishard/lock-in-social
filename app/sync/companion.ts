@@ -222,14 +222,17 @@ export function ingestCompanion(data: Data, reports: Report[]) {
     const items = [...rows.values()].filter((x): x is Item => !!x);
     const result = merge(next, items);
     const { added, updated, held } = result;
-    if (added + updated + held) {
-      next = recordImport(
-        result.data,
-        report.source + " · Companion",
-        added,
-        updated,
-        held,
-      );
+    if (result.changed) {
+      next =
+        added || updated || held
+          ? recordImport(
+              result.data,
+              report.source + " · Companion",
+              added,
+              updated,
+              held,
+            )
+          : result.data;
       changed = true;
     }
     receipts.push({

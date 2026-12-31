@@ -47,6 +47,10 @@ export default function Planner({ viewer }: { viewer: Viewer }) {
   const {
     data,
     state,
+    initialLoaded,
+    hasSavedCourses,
+    saveError,
+    formVersion,
     save,
     flush,
     read,
@@ -152,7 +156,7 @@ export default function Planner({ viewer }: { viewer: Viewer }) {
     if (!modal) return listenForMenuSwipe(menu, setMenu);
   }, [menu, modal, page]);
   useEffect(() => {
-    if (!courses.length) return;
+    if (!initialLoaded) return;
     const check = () => {
       const d = todayISO(zone);
       setToday(d);
@@ -161,7 +165,7 @@ export default function Planner({ viewer }: { viewer: Viewer }) {
     check();
     const it = setInterval(check, 30000);
     return () => clearInterval(it);
-  }, [zone, courses.length]);
+  }, [zone, initialLoaded]);
   useEffect(() => {
     if (notice) {
       const timeout = setTimeout(() => say(""), 2800);
@@ -177,7 +181,46 @@ export default function Planner({ viewer }: { viewer: Viewer }) {
     !!timer?.start || !!room.mine?.running,
     viewer.handle,
   );
-  if (!courses.length && state === "ready")
+  if (!initialLoaded)
+    return (
+      <div className="loading">
+        <Logo size={56} label="Lock In!" />
+        {state === "offline" ? (
+          <>
+            Couldn’t load your semester.
+            <Button kind="primary" onClick={read}>
+              Try again
+            </Button>
+          </>
+        ) : (
+          "Loading your planner…"
+        )}
+      </div>
+    );
+  const recovery =
+    state === "saving" ? (
+      <div className="alert" role="status">
+        Saving changes…
+      </div>
+    ) : state === "error" || state === "conflict" ? (
+      <div className="alert" role="alert">
+        {state === "conflict"
+          ? "Another device edited the same data. Download your draft before reloading."
+          : saveError || "Changes haven’t saved yet."}
+        {state === "error" && (
+          <Button kind="ghost" onClick={flush}>
+            Retry
+          </Button>
+        )}
+        <Button kind="ghost" onClick={downloadDraft}>
+          Download draft
+        </Button>
+        <Button kind="ghost" onClick={reload}>
+          Discard and reload
+        </Button>
+      </div>
+    ) : null;
+  if (!hasSavedCourses)
     return (
       <main>
         <div className="setup">
@@ -189,8 +232,15 @@ export default function Planner({ viewer }: { viewer: Viewer }) {
             courses and let you review visible deadlines before importing;
             manual courses are optional.
           </p>
-          <SettingsForm data={data} save={save} />
-          {data.start && data.finish && (
+          {recovery}
+          <SettingsForm
+            data={data}
+            save={save}
+            state={state}
+            key={formVersion}
+            initialSetup
+          />
+          {state === "ready" && data.start && data.finish && (
             <section className="card">
               <h2>Import your courses</h2>
               <p>
@@ -220,29 +270,16 @@ export default function Planner({ viewer }: { viewer: Viewer }) {
               ))}
             </section>
           )}
-          <Centre handle={viewer.handle} ready={true} setup />
+          <Centre handle={viewer.handle} ready={state === "ready"} setup />
           <Account viewer={viewer} />
         </div>
       </main>
     );
-  if (
-    (!today && state !== "offline") ||
-    state === "loading" ||
-    state === "offline"
-  )
+  if (!today || !day)
     return (
       <div className="loading">
         <Logo size={56} label="Lock In!" />
-        {state === "offline" ? (
-          <>
-            Couldn’t load your semester.
-            <Button kind="primary" onClick={read}>
-              Try again
-            </Button>
-          </>
-        ) : (
-          "Loading your planner…"
-        )}
+        Loading your planner…
       </div>
     );
   const selected = typeof page === "number" ? page : 0;
@@ -379,21 +416,7 @@ export default function Planner({ viewer }: { viewer: Viewer }) {
         today={today}
         selectedWeek={selectedWeek}
       >
-        {["error", "conflict"].includes(state) && (
-          <div className="alert">
-            {state === "error"
-              ? "Changes haven’t saved yet."
-              : "Another device edited the same data. Download your draft before reloading."}
-            <Button kind="ghost" onClick={state === "error" ? flush : reload}>
-              {state === "error" ? "Retry" : "Discard and reload"}
-            </Button>
-            {state === "conflict" && (
-              <Button kind="ghost" onClick={downloadDraft}>
-                Download draft
-              </Button>
-            )}
-          </div>
-        )}
+        {recovery}
 
         <div id="work" tabIndex={-1} />
         {page === "overview" && !!data.conflicts?.length && (
@@ -510,7 +533,12 @@ export default function Planner({ viewer }: { viewer: Viewer }) {
                 · {zone}
               </p>
             </section>
-            <SettingsForm data={data} save={save} />
+            <SettingsForm
+              data={data}
+              save={save}
+              state={state}
+              key={formVersion}
+            />
             <Account viewer={viewer} />
             <Privacy
               data={data}

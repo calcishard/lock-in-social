@@ -17,8 +17,9 @@ export function useCalendarRefresh(
       const results = await post<Result[]>("feeds", { action: "refreshAll" });
       if (!results.length) return;
       window.dispatchEvent(new Event("sync-health"));
+      // A verified reversion can clear a date suggestion without changing the counts.
+      if (results.some((r) => !r.error)) read();
       if (results.some((r) => r.added || r.updated || r.held)) {
-        read();
         notify(
           results.some((r) => r.held)
             ? "Review changed dates in Import & sync."

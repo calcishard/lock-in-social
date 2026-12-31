@@ -4,7 +4,7 @@ import { createDelta } from "@/app/planner/delta";
 import { reconcile } from "@/app/planner/reconcile";
 import { useEffect, useRef, useState } from "react";
 
-type SaveState =
+export type SaveState =
   | "loading"
   | "ready"
   | "offline"
@@ -26,6 +26,10 @@ const refreshMs = 12000;
 export function usePlanner() {
   const [data, set] = useState<Data>(empty);
   const [state, status] = useState<SaveState>("loading");
+  const [initialLoaded, setInitialLoaded] = useState(false);
+  const [hasSavedCourses, setHasSavedCourses] = useState(false);
+  const [saveError, setSaveError] = useState("");
+  const [formVersion, setFormVersion] = useState(0);
   const base = useRef<Snapshot>({ revision: 0, data: empty });
   const pending = useRef<Data | null>(null);
   const busy = useRef(false);
@@ -36,9 +40,32 @@ export function usePlanner() {
   const channel = useRef<BroadcastChannel | null>(null);
   const editing = useRef(false);
 
+  function adoptSnapshot(snapshot: Snapshot) {
+    base.current = snapshot;
+    loaded.current = true;
+    setInitialLoaded(true);
+    setHasSavedCourses(snapshot.data.courses.length > 0);
+  }
+
+  function responseError(code: number) {
+    if (code === 401)
+      return "Sign-in expired or your account changed. Download your draft before signing in again.";
+    if (code === 403)
+      return "The server did not permit this edit. Download your draft before reloading.";
+    if (code === 400 || code === 422)
+      return "The server rejected these planner details. Check the dates, time zone and course settings, then save again.";
+    if (code === 413)
+      return "This planner exceeds the storage limit. Download your draft before reducing its size.";
+    if (code === 429) return "Too many requests. Wait a moment and retry.";
+    return "Could not save to the server. Your draft is still here; try again.";
+  }
+
   async function fetchSnapshot(): Promise<Snapshot> {
-    const res = await api("/api/semester", { cache: "no-store" });
-    if (!res.ok) throw Error("Could not load planner");
+    const res = await api("/api/semester", {
+      cache: "no-store",
+      signal: AbortSignal.timeout(15000),
+    });
+    if (!res.ok) throw Error(responseError(res.status));
     return res.json();
   }
   async function read(checkOnly = false, force = false) {
@@ -56,6 +83,7 @@ export function usePlanner() {
       if (checkOnly && loaded.current) {
         const res = await api("/api/semester?revisionOnly=1", {
           cache: "no-store",
+          signal: AbortSignal.timeout(15000),
         });
         if (!res.ok) throw Error();
         const { revision } = (await res.json()) as { revision: number };
@@ -72,8 +100,7 @@ export function usePlanner() {
       ) {
         const changed =
           !loaded.current || snapshot.revision !== original.revision;
-        loaded.current = true;
-        base.current = snapshot;
+        adoptSnapshot(snapshot);
         if (changed || !checkOnly) set(snapshot.data);
         if (changed)
           channel.current?.postMessage({ revision: snapshot.revision });
@@ -137,6 +164,7 @@ export function usePlanner() {
     if (busy.current || blocked.current || !pending.current) return;
     busy.current = true;
     status("saving");
+    setSaveError("");
     let retried = false;
     try {
       while (pending.current) {
@@ -145,6 +173,7 @@ export function usePlanner() {
         // Keep the draft in memory until the server acknowledges it.
         const res = await api("/api/semester", {
           method: "PUT",
+          signal: AbortSignal.timeout(15000),
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify({
             revision: previous.revision,
@@ -167,8 +196,15 @@ export function usePlanner() {
           set(merged);
           continue;
         }
-        if (!res.ok) throw Error();
+        if (!res.ok) throw Error(responseError(res.status));
         const saved = (await res.json()) as Saved;
+        if (
+          !Number.isSafeInteger(saved?.revision) ||
+          saved.revision <= previous.revision
+        )
+          throw Error(
+            "The server did not acknowledge your save. Retry to verify your draft.",
+          );
         const canonical = {
           ...value,
           earned: saved.earned,
@@ -177,8 +213,7 @@ export function usePlanner() {
           courseIds: saved.courseIds,
         };
         const queued: Data = pending.current || value;
-        base.current = { revision: saved.revision, data: canonical };
-        loaded.current = true;
+        adoptSnapshot({ revision: saved.revision, data: canonical });
         pending.current =
           queued === value
             ? null
@@ -194,7 +229,12 @@ export function usePlanner() {
         retried = false;
       }
       status("ready");
-    } catch {
+    } catch (error) {
+      setSaveError(
+        error instanceof Error && error.message
+          ? error.message
+          : "Could not save. Try again.",
+      );
       status("error");
     } finally {
       busy.current = false;
@@ -221,6 +261,10 @@ export function usePlanner() {
   return {
     data,
     state,
+    initialLoaded,
+    hasSavedCourses,
+    saveError,
+    formVersion,
     save,
     flush,
     read: () => read(),
@@ -231,19 +275,38 @@ export function usePlanner() {
       if (wasEditing && !value) void read(true);
     },
     downloadDraft,
-    reload: () => {
+    reload: async () => {
       if (busy.current) return;
       if (!window.confirm("Discard unsaved edits and load the server version?"))
         return;
-      void fetchSnapshot()
-        .then((snapshot) => {
-          pending.current = null;
-          blocked.current = false;
-          base.current = snapshot;
-          set(snapshot.data);
-          status("ready");
-        })
-        .catch(() => status("conflict"));
+      const draft = pending.current;
+      busy.current = true;
+      status("saving");
+      try {
+        const snapshot = await fetchSnapshot();
+        // An edit submitted while this request was in flight takes priority.
+        if (pending.current !== draft) {
+          setSaveError("Newer unsaved edits were kept. Save again when ready.");
+          status(blocked.current ? "conflict" : "error");
+          return;
+        }
+        pending.current = null;
+        blocked.current = false;
+        adoptSnapshot(snapshot);
+        set(snapshot.data);
+        setFormVersion((version) => version + 1);
+        setSaveError("");
+        status("ready");
+      } catch (error) {
+        setSaveError(
+          error instanceof Error
+            ? error.message
+            : "Unable to reload. Your draft is still here.",
+        );
+        status(blocked.current ? "conflict" : "error");
+      } finally {
+        busy.current = false;
+      }
     },
   };
 }

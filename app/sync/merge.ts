@@ -30,6 +30,7 @@ export function merge(
   const blocked = new Set(data.blockedItems);
   const conflicts = [...(data.conflicts || [])];
   let held = 0;
+  let conflictsChanged = false;
   let added = 0,
     updated = 0;
   for (const i of input) {
@@ -77,7 +78,6 @@ export function merge(
       continue;
     }
     const old = items[index];
-    if (old.status === "Attended" || old.status === "Completed") continue;
     const changed =
       (i.date && old.date && i.date !== old.date) ||
       ((i.time || i.external === old.external) && i.time !== old.time) ||
@@ -85,22 +85,42 @@ export function merge(
     const prev = conflicts.findIndex(
       (q) => q.oldId === old.id && q.incoming.external === i.external,
     );
+    const removeConflict = () => {
+      if (prev >= 0) {
+        conflicts.splice(prev, 1);
+        conflictsChanged = true;
+      }
+    };
+    if (old.status === "Attended" || old.status === "Completed") {
+      removeConflict();
+      continue;
+    }
     if (changed && i.date) {
       if (old.ignoredChange === changeKey(i)) {
-        if (prev >= 0) conflicts.splice(prev, 1);
+        removeConflict();
         continue;
       }
-      if (prev >= 0 && changeKey(conflicts[prev].incoming) === changeKey(i))
-        continue;
+      if (prev >= 0) {
+        const prior = conflicts[prev].incoming;
+        if (
+          changeKey(prior) === changeKey(i) &&
+          prior.room === i.room &&
+          prior.url === i.url &&
+          prior.sourceKey === i.sourceKey &&
+          (!i.sourceKey || prior.assigned === i.assigned)
+        )
+          continue;
+      }
       const conflict = { oldId: old.id, incoming: i };
       if (prev >= 0) conflicts[prev] = conflict;
       else if (conflicts.length < 150) conflicts.push(conflict);
       else
         throw Error("Resolve outstanding date changes before importing more.");
+      conflictsChanged = true;
       held++;
       continue;
     }
-    if (prev >= 0) conflicts.splice(prev, 1);
+    removeConflict();
     const sameChild =
       i.source === "ChildsMath" && i.external && old.external === i.external;
     const next = {
@@ -127,5 +147,11 @@ export function merge(
       updated++;
     }
   }
-  return { data: { ...data, items, conflicts }, added, updated, held };
+  return {
+    data: { ...data, items, conflicts },
+    changed: !!(added || updated || conflictsChanged),
+    added,
+    updated,
+    held,
+  };
 }

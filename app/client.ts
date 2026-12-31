@@ -7,9 +7,8 @@ export function bindAccount(handle: string) {
 export async function api(path: string, options: RequestInit = {}) {
   const headers = new Headers(options.headers);
   if (expected) headers.set("X-Lock-Account", expected);
-  const response = await fetch(path, { ...options, headers });
-  if (expected && response.status === 401) location.reload();
-  return response;
+  // A 401 is not a reason to destroy an unacknowledged local draft.
+  return fetch(path, { ...options, headers });
 }
 
 export function deviceKey(name: string) {

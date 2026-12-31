@@ -2,6 +2,7 @@ import { SignOutButton } from "@clerk/nextjs";
 import { post } from "@/app/client";
 import { add, days, todayISO } from "@/app/dates";
 import { type Data } from "@/app/model";
+import type { SaveState } from "@/app/planner/use-planner";
 import { defaultTimes } from "@/app/planner/study-plan";
 import type { Viewer } from "@/app/social/use-friends";
 import { Plus, X } from "lucide-react";
@@ -10,11 +11,17 @@ import { useMemo, useState } from "react";
 export function SettingsForm({
   data,
   save,
+  state,
+  initialSetup = false,
 }: {
   data: Data;
   save: (v: Data) => void;
+  state: SaveState;
+  initialSetup?: boolean;
 }) {
-  const first = !data.courses.length;
+  const first = initialSetup;
+  const saving = state === "saving";
+  const [submitted, setSubmitted] = useState(false);
   const [rows, change] = useState(() =>
     first ? [] : data.courses.map((code, i) => ({ code, name: data.names[i] })),
   );
@@ -39,8 +46,12 @@ export function SettingsForm({
         <h2>Courses & term</h2>
       </header>
       <form
+        aria-busy={saving}
+        onChange={() => setSubmitted(false)}
         onSubmit={(e) => {
           e.preventDefault();
+          if (saving || resetting) return;
+          setSubmitted(false);
           const f = new FormData(e.currentTarget),
             val = (k: string) => String(f.get(k) || "").trim();
           const courses = rows.map((r) => r.code.trim()),
@@ -67,6 +78,11 @@ export function SettingsForm({
               );
             links[parts[1]] = parts[2];
           }
+          try {
+            todayISO(val("zone"));
+          } catch {
+            return note("Choose a valid time zone.");
+          }
           const goal = Number(val("goal"));
           const times = defaultTimes(courses.length, goal).map(
             (v, j) => (data.customTimes && data.times[j]) || v,
@@ -86,234 +102,246 @@ export function SettingsForm({
             links,
             daily: undefined,
           });
-          note("Planner updated.");
+          note("");
+          setSubmitted(true);
         }}
       >
-        <div className="pair">
-          <label>
-            Term name
-            <input
-              required
-              maxLength={60}
-              name="term"
-              defaultValue={data.term || "My semester"}
-              placeholder="e.g. Spring term"
-            />
-          </label>
-          <label>
-            School (optional)
-            <input
-              maxLength={100}
-              name="school"
-              defaultValue={data.school}
-              placeholder="Your school"
-            />
-          </label>
-        </div>
-        <div className="pair">
-          <label>
-            First day
-            <input
-              required
-              type="date"
-              value={start}
-              onChange={(e) => {
-                const d = e.target.value;
-                begin(d);
-                if (d && first) finish(add(d, 120));
-              }}
-            />
-          </label>
-          <label>
-            Last day, including exams
-            <input
-              required
-              type="date"
-              value={end}
-              min={start}
-              onChange={(e) => finish(e.target.value)}
-            />
-          </label>
-        </div>
-        <div className="pair">
-          <label>
-            Time zone
-            <select name="zone" defaultValue={initialZone}>
-              {zones.map((z) => (
-                <option key={z}>{z}</option>
-              ))}
-            </select>
-          </label>
-          <label>
-            Daily minutes per course
-            <input
-              name="goal"
-              type="number"
-              required
-              min="5"
-              max="240"
-              defaultValue={data.goal}
-            />
-          </label>
-        </div>
-        <h3>Courses</h3>
-        <label>
-          <input
-            type="checkbox"
-            checked={automatic}
-            onChange={(e) => setAutomatic(e.target.checked)}
-          />
-          Automatically add courses from university portals
-        </label>
-        <small>
-          Choose your term, then pair the Lock In Companion extension. Course
-          codes are optional when automatic discovery is enabled.
-        </small>
-        {first && (
-          <details>
-            <summary>Paste several course codes</summary>
+        <fieldset disabled={saving || resetting}>
+          <div className="pair">
             <label>
-              One per line or separated by commas
-              <textarea id="bulkSubjects" placeholder="BIO 101, ART 202" />
+              Term name
+              <input
+                required
+                maxLength={60}
+                name="term"
+                defaultValue={data.term || "My semester"}
+                placeholder="e.g. Spring term"
+              />
             </label>
-            <button
-              type="button"
-              className="ghost"
-              onClick={() => {
-                const codes = (
-                  document.getElementById("bulkSubjects") as HTMLTextAreaElement
-                ).value
-                  .split(/[,\n]/)
-                  .map((x) => x.trim())
-                  .filter(Boolean);
-                if (
-                  !codes.length ||
-                  codes.length > 16 ||
-                  codes.some((c) => c.length > 40)
-                )
-                  return note("Enter 1–16 codes up to 40 characters each.");
-                change(codes.map((code) => ({ code, name: "" })));
-                note("");
-              }}
-            >
-              Use these courses
-            </button>
-          </details>
-        )}
-        {rows.map((r, j) => (
-          <div key={j} className="courseInputs">
+            <label>
+              School (optional)
+              <input
+                maxLength={100}
+                name="school"
+                defaultValue={data.school}
+                placeholder="Your school"
+              />
+            </label>
+          </div>
+          <div className="pair">
+            <label>
+              First day
+              <input
+                required
+                type="date"
+                value={start}
+                onChange={(e) => {
+                  const d = e.target.value;
+                  begin(d);
+                  if (d && first) finish(add(d, 120));
+                }}
+              />
+            </label>
+            <label>
+              Last day, including exams
+              <input
+                required
+                type="date"
+                value={end}
+                min={start}
+                onChange={(e) => finish(e.target.value)}
+              />
+            </label>
+          </div>
+          <div className="pair">
+            <label>
+              Time zone
+              <select name="zone" defaultValue={initialZone}>
+                {zones.map((z) => (
+                  <option key={z}>{z}</option>
+                ))}
+              </select>
+            </label>
+            <label>
+              Daily minutes per course
+              <input
+                name="goal"
+                type="number"
+                required
+                min="5"
+                max="240"
+                defaultValue={data.goal}
+              />
+            </label>
+          </div>
+          <h3>Courses</h3>
+          <label>
             <input
-              placeholder="Code or subject"
-              aria-label={"Course " + (j + 1)}
-              required
-              value={r.code}
-              maxLength={40}
-              onChange={(e) =>
-                change(
-                  rows.map((a, k) =>
-                    j === k ? { ...a, code: e.target.value } : a,
-                  ),
-                )
-              }
+              type="checkbox"
+              checked={automatic}
+              onChange={(e) => setAutomatic(e.target.checked)}
             />
-            <input
-              aria-label={"Title " + (j + 1)}
-              placeholder="Course title (optional)"
-              maxLength={100}
-              value={r.name}
-              onChange={(e) =>
-                change(
-                  rows.map((a, k) =>
-                    j === k ? { ...a, name: e.target.value } : a,
-                  ),
-                )
-              }
-            />
-            {j >= data.courses.length && (
+            Automatically add courses from university portals
+          </label>
+          <small>
+            Choose your term, then pair the Lock In Companion extension. Course
+            codes are optional when automatic discovery is enabled.
+          </small>
+          {first && (
+            <details>
+              <summary>Paste several course codes</summary>
+              <label>
+                One per line or separated by commas
+                <textarea id="bulkSubjects" placeholder="BIO 101, ART 202" />
+              </label>
               <button
                 type="button"
-                className="icon"
-                aria-label="Remove new course"
-                onClick={() => change(rows.filter((_, k) => j !== k))}
+                className="ghost"
+                onClick={() => {
+                  const codes = (
+                    document.getElementById(
+                      "bulkSubjects",
+                    ) as HTMLTextAreaElement
+                  ).value
+                    .split(/[,\n]/)
+                    .map((x) => x.trim())
+                    .filter(Boolean);
+                  if (
+                    !codes.length ||
+                    codes.length > 16 ||
+                    codes.some((c) => c.length > 40)
+                  )
+                    return note("Enter 1–16 codes up to 40 characters each.");
+                  change(codes.map((code) => ({ code, name: "" })));
+                  note("");
+                }}
               >
-                <X size={18} />
+                Use these courses
               </button>
-            )}
-          </div>
-        ))}
-        {rows.length < 16 && (
-          <button
-            type="button"
-            className="text"
-            onClick={() => change([...rows, { code: "", name: "" }])}
-          >
-            <Plus size={16} />
-            Add course
+            </details>
+          )}
+          {rows.map((r, j) => (
+            <div key={j} className="courseInputs">
+              <input
+                placeholder="Code or subject"
+                aria-label={"Course " + (j + 1)}
+                required
+                value={r.code}
+                maxLength={40}
+                onChange={(e) =>
+                  change(
+                    rows.map((a, k) =>
+                      j === k ? { ...a, code: e.target.value } : a,
+                    ),
+                  )
+                }
+              />
+              <input
+                aria-label={"Title " + (j + 1)}
+                placeholder="Course title (optional)"
+                maxLength={100}
+                value={r.name}
+                onChange={(e) =>
+                  change(
+                    rows.map((a, k) =>
+                      j === k ? { ...a, name: e.target.value } : a,
+                    ),
+                  )
+                }
+              />
+              {j >= data.courses.length && (
+                <button
+                  type="button"
+                  className="icon"
+                  aria-label="Remove new course"
+                  onClick={() => change(rows.filter((_, k) => j !== k))}
+                >
+                  <X size={18} />
+                </button>
+              )}
+            </div>
+          ))}
+          {rows.length < 16 && (
+            <button
+              type="button"
+              className="text"
+              onClick={() => change([...rows, { code: "", name: "" }])}
+            >
+              <Plus size={16} />
+              Add course
+            </button>
+          )}
+          {!first && (
+            <small>
+              Renaming keeps the work and history in that row. Add a new row for
+              a different subject.
+            </small>
+          )}
+          <details>
+            <summary>Quick links</summary>
+            <label>
+              One name and URL per line
+              <textarea
+                name="links"
+                placeholder="Library https://example.org"
+                defaultValue={Object.entries(data.links)
+                  .map(([n, u]) => n + " " + u)
+                  .join("\n")}
+              />
+            </label>
+          </details>
+          <button className="primary">
+            {saving
+              ? "Saving…"
+              : first
+                ? "Save term & continue"
+                : "Save planner settings"}
           </button>
-        )}
-        {!first && (
-          <small>
-            Renaming keeps the work and history in that row. Add a new row for a
-            different subject.
-          </small>
-        )}
-        <details>
-          <summary>Quick links</summary>
-          <label>
-            One name and URL per line
-            <textarea
-              name="links"
-              placeholder="Library https://example.org"
-              defaultValue={Object.entries(data.links)
-                .map(([n, u]) => n + " " + u)
-                .join("\n")}
-            />
-          </label>
-        </details>
-        <button className="primary">
-          {first ? "Save term & continue" : "Save planner settings"}
-        </button>
-        {!first && (
-          <button
-            type="button"
-            className="ghost dangerLink"
-            disabled={resetting}
-            onClick={async (e) => {
-              const form = e.currentTarget.form;
-              if (
-                !form ||
-                !confirm(
-                  "Clear all courses, coursework, timetable and course-specific study history for this planner? Your previous semester is backed up in your account export. Profile, friends and groups stay intact.",
+          {!first && (
+            <button
+              type="button"
+              className="ghost dangerLink"
+              disabled={resetting}
+              onClick={async (e) => {
+                const form = e.currentTarget.form;
+                if (
+                  !form ||
+                  !confirm(
+                    "Clear all courses, coursework, timetable and course-specific study history for this planner? Your previous semester is backed up in your account export. Profile, friends and groups stay intact.",
+                  )
                 )
-              )
-                return;
-              const f = new FormData(form);
-              setResetting(true);
-              try {
-                await post("semester", {
-                  action: "reset",
-                  confirm: "RESET",
-                  term: String(f.get("term") || "").trim(),
-                  school: String(f.get("school") || ""),
-                  zone: String(f.get("zone") || ""),
-                  start,
-                  finish: end,
-                });
-                location.reload();
-              } catch (err) {
-                note(
-                  err instanceof Error
-                    ? err.message
-                    : "Could not reset planner.",
-                );
-                setResetting(false);
-              }
-            }}
-          >
-            Clear courses & start fresh
-          </button>
-        )}
+                  return;
+                const f = new FormData(form);
+                setResetting(true);
+                try {
+                  await post("semester", {
+                    action: "reset",
+                    confirm: "RESET",
+                    term: String(f.get("term") || "").trim(),
+                    school: String(f.get("school") || ""),
+                    zone: String(f.get("zone") || ""),
+                    start,
+                    finish: end,
+                  });
+                  location.reload();
+                } catch (err) {
+                  note(
+                    err instanceof Error
+                      ? err.message
+                      : "Could not reset planner.",
+                  );
+                  setResetting(false);
+                }
+              }}
+            >
+              Clear courses & start fresh
+            </button>
+          )}
+        </fieldset>
         {msg && <p role="status">{msg}</p>}
+        {submitted && state === "ready" && (
+          <p role="status">Planner updated.</p>
+        )}
       </form>
     </section>
   );

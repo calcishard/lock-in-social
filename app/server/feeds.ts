@@ -97,20 +97,15 @@ async function runRefresh(
   if (beforeSave[source]?.url !== prev?.url)
     throw Error("Subscription changed.");
   const result = merge(data, input);
-  if (
-    result.added ||
-    result.updated ||
-    result.held ||
-    (result.data.conflicts.length !== data.conflicts?.length &&
-      !!data.conflicts)
-  ) {
-    result.data = recordImport(
-      result.data,
-      source,
-      result.added,
-      result.updated,
-      result.held,
-    ) as typeof result.data;
+  if (result.changed) {
+    if (result.added || result.updated || result.held)
+      result.data = recordImport(
+        result.data,
+        source,
+        result.added,
+        result.updated,
+        result.held,
+      ) as typeof result.data;
     if (!(await write(snapshot, result.data)))
       throw Error("Planner changed during refresh");
   }

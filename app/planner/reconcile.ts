@@ -54,8 +54,46 @@ function items(base: Item[], draft: Item[], remote: Item[]): Item[] {
   return merged;
 }
 
+// A decision removes a suggestion and changes the saved date or dismissal key.
+// A concurrent withdrawal also removes it; equal conflict arrays alone do not
+// mean the stale decision is still valid.
+function verifyDecisions(base: Data, draft: Data, remote: Data) {
+  const currentFields = (i: Item) => [
+    i.date,
+    i.time,
+    i.end,
+    i.external,
+    i.assigned,
+    i.room,
+    i.url,
+    i.ignoredChange,
+  ];
+  for (const q of base.conflicts || []) {
+    const matches = (other: typeof q) =>
+      other.oldId === q.oldId &&
+      other.incoming.external === q.incoming.external &&
+      other.incoming.source === q.incoming.source;
+    if (draft.conflicts?.some(matches)) continue;
+    const old = base.items.find((i) => i.id === q.oldId);
+    const local = draft.items.find((i) => i.id === q.oldId);
+    if (!old || !local || equal(currentFields(old), currentFields(local)))
+      continue;
+    const saved = remote.items.find((i) => i.id === q.oldId);
+    const suggestion = remote.conflicts?.find(matches);
+    if (
+      !equal(q, suggestion) ||
+      !saved ||
+      !equal(currentFields(old), currentFields(saved)) ||
+      saved.status === "Completed" ||
+      saved.status === "Attended"
+    )
+      throw overlap;
+  }
+}
+
 export function reconcile(base: Data, draft: Data, remote: Data): Data | null {
   try {
+    verifyDecisions(base, draft, remote);
     // Indexed data cannot safely be merged across unrelated course layouts.
     const courseLayout = choose(base.courses, draft.courses, remote.courses);
     if (

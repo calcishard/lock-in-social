@@ -71,15 +71,22 @@ export function Importer({
       say((e as Error).message);
       return;
     }
-    save(
-      recordImport(
-        result.data,
-        source,
-        result.added,
-        result.updated,
-        result.held,
-      ),
-    );
+    // Replacing classes may also remove items before merge sees them.
+    if (result.changed || base.items.length !== data.items.length)
+      save(
+        result.added ||
+          result.updated ||
+          result.held ||
+          base.items.length !== data.items.length
+          ? recordImport(
+              result.data,
+              source,
+              result.added,
+              result.updated,
+              result.held,
+            )
+          : result.data,
+      );
     say(
       result.added +
         " added · " +

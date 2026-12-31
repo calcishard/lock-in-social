@@ -89,6 +89,11 @@ export function SyncBoard({
       {(data.conflicts || []).map((q, j) => {
         const old = data.items.find((x) => x.id === q.oldId);
         function resolve(use: boolean) {
+          if (
+            use &&
+            (!old || old.status === "Attended" || old.status === "Completed")
+          )
+            return;
           save({
             ...data,
             conflicts: data.conflicts?.filter((x) => x !== q),
@@ -99,9 +104,14 @@ export function SyncBoard({
                   ? {
                       ...i,
                       date: q.incoming.date,
+                      ...(q.incoming.sourceKey
+                        ? { assigned: q.incoming.assigned }
+                        : {}),
+                      room: q.incoming.room || i.room,
+                      url: q.incoming.url || i.url,
                       time: q.incoming.time,
                       end: q.incoming.end,
-                      external: q.incoming.external,
+                      external: q.incoming.external || i.external,
                       ignoredChange: undefined,
                     }
                   : { ...i, ignoredChange: changeKey(q.incoming) },
@@ -120,12 +130,40 @@ export function SyncBoard({
               · {q.incoming.source} suggests {q.incoming.date}{" "}
               {clock(q.incoming.time)}
             </p>
-            <div className="actions">
-              {old && old.status !== "Attended" && (
-                <button className="primary" onClick={() => resolve(true)}>
-                  Use new date
-                </button>
+            {old && q.incoming.end !== old.end && q.incoming.end && (
+              <p>
+                End time: {clock(old.end || "") || "Not set"} →{" "}
+                {clock(q.incoming.end)}
+              </p>
+            )}
+            {old && q.incoming.room && q.incoming.room !== old.room && (
+              <p>
+                Room: {old.room || "Not set"} → {q.incoming.room}
+              </p>
+            )}
+            {old &&
+              q.incoming.sourceKey &&
+              q.incoming.assigned !== old.assigned && (
+                <p>
+                  Release: {old.assigned || "Not set"} → {q.incoming.assigned}
+                </p>
               )}
+            {old && q.incoming.url && q.incoming.url !== old.url && (
+              <p>
+                Source link also changes.{" "}
+                <a href={q.incoming.url} target="_blank" rel="noreferrer">
+                  View new link
+                </a>
+              </p>
+            )}
+            <div className="actions">
+              {old &&
+                old.status !== "Attended" &&
+                old.status !== "Completed" && (
+                  <button className="primary" onClick={() => resolve(true)}>
+                    Use new date
+                  </button>
+                )}
               <button className="ghost" onClick={() => resolve(false)}>
                 Dismiss
               </button>

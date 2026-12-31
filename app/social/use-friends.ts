@@ -32,17 +32,12 @@ export function useFriends(status: string, running: boolean, handle: string) {
     const id = ++request.current;
     try {
       const res = await api("/api/friends", { cache: "no-store" });
-      if (res.status === 401) {
-        location.reload();
-        return;
-      }
       if (!res.ok) throw Error();
       const v: Social = await res.json();
       if (id !== request.current) return;
-      if (v.me.handle !== handle) {
-        location.reload();
-        return;
-      }
+      // Do not reload the planner (which may have an unsaved draft) or
+      // display data from a different signed-in account.
+      if (v.me.handle !== handle) throw Error("Account changed");
       if (last.current) {
         const earned = medals.filter(
           ([k]) => v.me.awards[k] && !last.current![k],
