@@ -412,3 +412,85 @@ test("ChildsMath recognizes the named dates component and reads the winter Impor
     cleanup();
   }
 });
+
+test("ChildsMath parses released assignment headers from the admin page without opening coursework", async () => {
+  const base = "https://www.childsmath.ca/childsa/forms/1zStuff/";
+  const row = (n: number, due: string, shown = true) => {
+    const label = "Assignment #" + n;
+    const parent = {
+      innerText: label + " (Due date: " + due + ")",
+      className: "assignment-link",
+      getClientRects: () => (shown ? [1] : []),
+    };
+    return {
+      ...anchor(base + "assignment.php?assign=" + n, label, shown),
+      parentElement: parent,
+    };
+  };
+  const first = row(1, "11:59pm on Friday January 15");
+  const second = row(2, "11:59pm on Friday January 22");
+  const cleanup = fixture(
+    base + "student_admin.php?Term=0",
+    "Student Admin Page",
+    {
+      "a[href]": [first, second, row(3, "11:59pm on Friday January 29", false)],
+      "h1,h2,h3,h4,[role=heading],strong,b": [
+        {
+          innerText: "Assignment #4",
+          textContent: "Assignment #4",
+          getClientRects: () => [1],
+        },
+      ],
+      "h1,h2,h3,[role=heading],d2l-navigation-course-selector": [
+        {
+          innerText: "Math 1AA3/1ZB3 W27",
+          getClientRects: () => [1],
+        },
+      ],
+    },
+  );
+  try {
+    const page = await collectVisible("ChildsMath");
+    assert.deepEqual(page.datedLines, [
+      "Assignment #1: 11:59pm on Friday January 15",
+      "Assignment #2: 11:59pm on Friday January 22",
+    ]);
+    assert.deepEqual(page.navigation, []);
+    const cfg = {
+      courses: ["MATH 1ZB3"],
+      start: "2027-01-04",
+      finish: "2027-04-22",
+    };
+    const items = parsePage(page, cfg, "ChildsMath");
+    assert.deepEqual(
+      items.map((i) => [i.title, i.date, i.time]),
+      [
+        ["Assignment #1", "2027-01-15", "23:59"],
+        ["Assignment #2", "2027-01-22", "23:59"],
+      ],
+    );
+    const listed = parsePage(
+      {
+        ...page,
+        pageKind: "dates",
+        datedLines: [
+          "Assignment #1: 11:59pm on Friday January 15th, 2027 (EST)",
+          "Assignment #2: 11:59pm on Friday January 22nd, 2027 (EST)",
+        ],
+      },
+      cfg,
+      "ChildsMath",
+    );
+    assert.deepEqual(items, listed);
+    assert.equal(
+      parsePage(
+        page,
+        { ...cfg, start: "2026-09-01", finish: "2026-12-31" },
+        "ChildsMath",
+      ).length,
+      0,
+    );
+  } finally {
+    cleanup();
+  }
+});

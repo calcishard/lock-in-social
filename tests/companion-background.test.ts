@@ -155,6 +155,7 @@ test("paired browser automatically checks new portal work with all tabs closed",
   const childPath = (code: string) =>
     C + (code === "MATH 1ZA3" ? "1zStuff/" : "1bStuff/");
   const due = (i: Item) => i.date + (i.time ? " " + i.time : "");
+  let childHasImportantDates = true;
   async function collect(url: string, source: string, expand: boolean) {
     const u = new URL(url);
     const path = u.pathname;
@@ -213,7 +214,22 @@ test("paired browser automatically checks new portal work with all tabs closed",
           url,
           "Student Admin Page",
           [selected + " F26"],
-          [element("Course Information", childPath(selected) + "announce.php")],
+          [
+            ...(childHasImportantDates
+              ? [
+                  element(
+                    "Course Information",
+                    childPath(selected) + "announce.php",
+                  ),
+                ]
+              : []),
+            ...(portals.get("ChildsMath|" + selected) || [])
+              .filter((i) => /^Assignment\s*#?\s*\d+$/i.test(i.title))
+              .map((i) => ({
+                ...element(i.title, childPath(selected) + "assignment.php"),
+                parentElement: element(i.title + " (Due date: " + due(i) + ")"),
+              })),
+          ],
           [],
         );
       } else {
@@ -455,6 +471,24 @@ test("paired browser automatically checks new portal work with all tabs closed",
         tabs: tabs.size,
       }),
     );
+    // A course can have no Important Dates page; a newly released header
+    // still gets imported by the hourly sync using the same stable identity.
+    childHasImportantDates = false;
+    add("ChildsMath", "MATH 1ZA3", "Assignment #988");
+    const fallback = await tick(180);
+    assert.deepEqual(
+      fallback.map((r) => [r.source, r.added, r.skipped]),
+      [
+        ["Avenue", 0, 0],
+        ["ChildsMath", 1, 0],
+      ],
+    );
+    assert.equal(read().items.length, initial.items.length + 3);
+    assert.equal(
+      read().items.filter((i) => i.title === "Assignment #988").length,
+      1,
+    );
+    assert.equal(tabs.size, 0);
     await message("settings", { automatic: false, follow: true });
     assert.equal(scheduled, false);
     // If a stale alarm event arrives after disabling, no request may occur.

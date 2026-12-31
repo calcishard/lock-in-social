@@ -403,6 +403,47 @@ export async function collectVisible(
       }
     }
   }
+  // Released coursework is also listed on the course admin page. Read only
+  // visible numbered headers with an explicit due date, never the link target,
+  // progress counter, grades, or unreleased assignment data.
+  if (source === "ChildsMath" && pageKind === "course") {
+    const label =
+      /^(?:Assignment|Test|Quiz|Midterm|Final(?: Exam)?|Matlab Lab|Lab)\s*#?\s*\d+$/i;
+    const dueLabel =
+      /^((?:Assignment|Test|Quiz|Midterm|Final(?: Exam)?|Matlab Lab|Lab)\s*#?\s*\d+)\s*\(\s*Due date\s*:\s*(.{1,220})\)\s*$/i;
+    const entries = [
+      ...all("a[href]"),
+      ...all("h1,h2,h3,h4,[role=heading],strong,b"),
+    ];
+    const found = new Set();
+    for (const entry of entries.slice(0, 400)) {
+      const value = String(entry.innerText || "").trim();
+      if (!label.test(value) && !dueLabel.test(value)) continue;
+      // The link often contains just "Assignment #1"; its visible parent
+      // heading contains the due date. Stop after two small ancestors.
+      let node = entry;
+      for (
+        let i = 0;
+        node && i < 3 && visible(node);
+        i++, node = node.parentElement
+      ) {
+        const lines = String(node.innerText || "")
+          .split(/\r?\n/)
+          .map((x) => x.trim())
+          .filter(Boolean);
+        const first = lines[0] || "";
+        const header =
+          label.test(first) && /^\(\s*Due date\s*:/i.test(lines[1] || "")
+            ? first + " " + lines[1]
+            : first;
+        const match = header.match(dueLabel);
+        if (!match) continue;
+        found.add(match[1].trim() + ": " + match[2].trim());
+        break;
+      }
+    }
+    datedLines.push(...found);
+  }
   // ChildsMath's Important Dates is a plain list of coursework labels, not a
   // due-date table. Do not visit the adjacent assignment or answer links.
   if (pageKind === "dates" && infoPanel && visible(infoPanel)) {
@@ -419,7 +460,7 @@ export async function collectVisible(
       }
     }
   }
-  if (source !== "Mosaic")
+  if (source === "Avenue" || (source === "ChildsMath" && pageKind === "dates"))
     for (const e of all("[role=listitem],li,d2l-card,d2l-list-item").slice(
       0,
       400,
