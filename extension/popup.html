@@ -1,0 +1,93 @@
+<!doctype html>
+<html lang="en" data-theme="Sakura">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width,initial-scale=1" />
+    <title>Lock In Companion</title>
+    <link rel="stylesheet" href="popup.css" />
+    <link rel="stylesheet" href="themes.css" />
+    <link rel="icon" href="assets/themes/Sakura/lock-in.svg" />
+  </head>
+  <body>
+    <header class="top">
+      <img
+        class="logo"
+        src="assets/themes/Sakura/lock-in.svg"
+        alt="Lock In!"
+        width="54"
+        height="54"
+      />
+      <div>
+        <h1>Companion</h1>
+        <p id="account">Not connected</p>
+      </div>
+    </header>
+    <main>
+      <section class="card sync-card" aria-label="Sync planner">
+        <button id="connect" class="primary">Connect to Lock In</button>
+        <button id="sync" class="primary" hidden>
+          <svg
+            aria-hidden="true"
+            viewBox="0 0 24 24"
+            width="19"
+            height="19"
+            fill="none"
+            stroke="currentColor"
+            stroke-width="2"
+            stroke-linecap="round"
+            stroke-linejoin="round"
+          >
+            <path d="M20 7v5h-5M4 17v-5h5" />
+            <path d="M6 8a7 7 0 0 1 12-3l2 7M4 12l2 7a7 7 0 0 0 12-3" />
+          </svg>
+          <span id="sync-label">Sync now</span>
+        </button>
+        <p id="message" role="status" aria-live="polite">
+          Connect your planner to begin.
+        </p>
+        <a
+          id="review"
+          class="soft"
+          href="https://lock-in.example.invalid/"
+          target="_blank"
+          rel="noreferrer"
+          hidden
+          >Review in Lock In</a
+        >
+      </section>
+      <section class="card" aria-label="Portal status">
+        <h2>Portals</h2>
+        <div id="statuses"></div>
+      </section>
+      <section class="card" id="options" hidden>
+        <h2>Sync settings</h2>
+        <label class="setting">
+          <span
+            ><strong>Automatic sync</strong
+            ><small
+              >Avenue every 30 min · ChildsMath hourly · Mosaic daily</small
+            ></span
+          >
+          <input id="automatic" class="switch" type="checkbox" />
+        </label>
+        <label class="setting">
+          <span
+            ><strong>Follow course listing links</strong
+            ><small
+              >Read supported Avenue and ChildsMath lists automatically.</small
+            ></span
+          >
+          <input id="follow" class="switch" type="checkbox" checked />
+        </label>
+      </section>
+      <footer>
+        <p>
+          Read-only · Sign in normally on university sites. No credentials
+          collected.
+        </p>
+        <button id="disconnect" class="text" hidden>Disconnect</button>
+      </footer>
+    </main>
+    <script type="module" src="popup.js"></script>
+  </body>
+</html>

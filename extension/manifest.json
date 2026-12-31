@@ -1,0 +1,38 @@
+{
+  "manifest_version": 3,
+  "name": "Lock In Companion",
+  "version": "0.1.12",
+  "description": "Read-only McMaster coursework and timetable imports for Lock In Social.",
+  "permissions": ["storage", "alarms", "scripting"],
+  "host_permissions": [
+    "https://avenue.cllmcmaster.ca/*",
+    "https://avenue.mcmaster.ca/*",
+    "https://csprd.mcmaster.ca/*",
+    "https://mosaic.mcmaster.ca/*",
+    "https://timetabletooutlook.mcmaster.ca/*",
+    "https://mytimetable.mcmaster.ca/*",
+    "https://www.childsmath.ca/*",
+    "https://childsmath.ca/*",
+    "https://lock-in.example.invalid/*"
+  ],
+  "background": {
+    "service_worker": "worker.js",
+    "type": "module"
+  },
+  "action": {
+    "default_popup": "popup.html",
+    "default_title": "Lock In Companion",
+    "default_icon": {
+      "16": "assets/themes/Sakura/icon-16.png",
+      "32": "assets/themes/Sakura/icon-32.png",
+      "48": "assets/themes/Sakura/icon-48.png",
+      "128": "assets/themes/Sakura/icon-128.png"
+    }
+  },
+  "icons": {
+    "16": "assets/themes/Sakura/icon-16.png",
+    "32": "assets/themes/Sakura/icon-32.png",
+    "48": "assets/themes/Sakura/icon-48.png",
+    "128": "assets/themes/Sakura/icon-128.png"
+  }
+}

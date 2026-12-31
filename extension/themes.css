@@ -1,0 +1,57 @@
+/* Shared theme colors from app/profile/appearance.ts and app/styles/appearance.css. */
+:root[data-theme="Sakura"] {
+  --highlight: #ff66aa;
+}
+:root[data-theme="Lime"] {
+  --highlight: #cede55;
+}
+:root[data-theme="Violet"] {
+  --highlight: #bb94ff;
+}
+:root[data-theme="Ocean"] {
+  --highlight: #70bbff;
+}
+:root[data-theme="Mint"] {
+  --highlight: #5fe0bc;
+}
+:root[data-theme="Ember"] {
+  --highlight: #ff875e;
+}
+:root[data-theme="Honey"] {
+  --highlight: #ffcd58;
+}
+:root[data-theme="Graphite"] {
+  --highlight: #d9dce2;
+}
+/* A coloured wash on neutral surfaces keeps streaks and course colours independent. */
+:root:where([data-theme]:not([data-theme="Sakura"])) {
+  --accent: color-mix(in srgb, var(--highlight), white 18%);
+  --sub: var(--muted);
+  --link: var(--accent);
+  --bright: color-mix(in srgb, var(--highlight) 9%, white);
+  --muted: color-mix(in srgb, var(--highlight) 20%, #cdcdcd);
+  --canvas: color-mix(in srgb, var(--highlight) 5%, #121212);
+  --base: color-mix(in srgb, var(--highlight) 6%, #191919);
+  --bar: color-mix(in srgb, var(--highlight) 8%, #1b1b1b);
+  --panel: color-mix(in srgb, var(--highlight) 8%, #232323);
+  --raised: var(--strip);
+  --mid: color-mix(in srgb, var(--highlight) 9%, #292929);
+  --strip: color-mix(in srgb, var(--highlight) 10%, #353535);
+  --edge: color-mix(in srgb, var(--highlight) 15%, #505050);
+  --well: var(--base);
+  --soft-fill: color-mix(in srgb, var(--highlight) 22%, var(--bar));
+  --mist: color-mix(in srgb, var(--highlight) 12%, #141414);
+  --sky: color-mix(in srgb, var(--highlight) 43%, #101010);
+  --sky-mid: color-mix(in srgb, var(--highlight) 27%, #191919);
+  --button: color-mix(in srgb, var(--highlight) 47%, #0a0a0a);
+  --button-hover: color-mix(in srgb, var(--highlight) 54%, #111);
+  --shadow: color-mix(in srgb, var(--highlight) 26%, #111);
+  --fold-back: #141414b8;
+}
+:root[data-theme="Lime"] {
+  --canvas: #1c1c17;
+  --panel: #292a22;
+  --strip: #454639;
+  --mid: #37382e;
+  --bar: #2c2e1f;
+}

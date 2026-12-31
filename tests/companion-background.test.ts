@@ -1,0 +1,469 @@
+import assert from "node:assert/strict";
+import test from "node:test";
+import { readFileSync } from "node:fs";
+import { DatabaseSync } from "node:sqlite";
+import { empty, type Data, type Item } from "@/app/model";
+import { ingestCompanion, type Report } from "@/app/sync/companion";
+import { collectVisible } from "../extension/collector.js";
+
+const A = "https://avenue.cllmcmaster.ca";
+const C = "https://www.childsmath.ca/childsa/forms/";
+const S = "https://lock-in.example.invalid";
+const alarmName = "lock-in-companion";
+const minute = 60_000;
+
+function element(innerText: string, href = "") {
+  return {
+    innerText,
+    textContent: innerText,
+    href,
+    getAttribute: (key: string) => (key === "href" ? href : null),
+    getClientRects: () => [1],
+    querySelectorAll: () => [],
+    querySelector: () => null,
+  };
+}
+
+// The fixtures represent rendered student-facing rows, not pre-parsed records.
+function table(lines: string[]) {
+  return {
+    ...element(""),
+    rows: lines.map((line) => ({ cells: [element(line)] })),
+  };
+}
+function fixture(
+  url: string,
+  title: string,
+  headings: string[],
+  links: ReturnType<typeof element>[],
+  lines: string[],
+  panelText = "",
+) {
+  const selectors: Record<string, unknown[]> = {
+    "a[href]": links,
+    "h1,h2,h3,[role=heading],d2l-navigation-course-selector": headings.map(
+      (x) => element(x),
+    ),
+    table: lines.length ? [table(lines)] : [],
+  };
+  const panel = panelText ? element(panelText) : null;
+  for (const [name, value] of Object.entries({
+    document: {
+      title,
+      querySelectorAll: (s: string) => selectors[s] || [],
+      querySelector: (s: string) => (s === "#column2" ? panel : null),
+    },
+    location: new URL(url),
+    getComputedStyle: () => ({ visibility: "visible" }),
+  }))
+    Object.defineProperty(globalThis, name, { configurable: true, value });
+}
+
+function snapshot(): Data {
+  const path = process.env.LOCK_IN_PLAYGROUND_SNAPSHOT;
+  if (path)
+    return {
+      ...structuredClone(empty),
+      ...JSON.parse(readFileSync(path, "utf8")).data,
+    };
+  const data = {
+    ...structuredClone(empty),
+    courses: ["COMPSCI 1MD3", "MATH 1ZA3"],
+    names: ["", ""],
+    times: ["09:00", "10:00"],
+    start: "2026-09-01",
+    finish: "2026-12-31",
+    zone: "America/Toronto",
+    autoCourses: true,
+  };
+  return ingestCompanion(data, [
+    {
+      source: "Avenue",
+      outcome: "partial",
+      items: [
+        {
+          course: "COMPSCI 1MD3",
+          type: "Assignment",
+          title: "Assignment 0",
+          sourceId: "fixture-a",
+          date: "2026-09-23",
+          time: "23:59",
+        },
+      ],
+    },
+    {
+      source: "ChildsMath",
+      outcome: "partial",
+      items: [
+        {
+          course: "MATH 1ZA3",
+          type: "Assignment",
+          title: "Assignment #0",
+          sourceId: "fixture-c",
+          date: "2026-09-18",
+          time: "23:59",
+        },
+      ],
+    },
+  ]).data;
+}
+
+test("paired browser automatically checks new portal work with all tabs closed", async () => {
+  const initial = snapshot();
+  const db = new DatabaseSync(":memory:");
+  db.exec("CREATE TABLE planner (data TEXT NOT NULL)");
+  db.prepare("INSERT INTO planner VALUES (?)").run(JSON.stringify(initial));
+  const read = (): Data =>
+    JSON.parse(String(db.prepare("SELECT data FROM planner").get()?.data));
+  const receipts: {
+    source: string;
+    added: number;
+    updated: number;
+    held: number;
+    skipped: number;
+    received: number;
+  }[] = [];
+  const storage: Record<string, any> = {};
+  const tabs = new Map<number, string>();
+  const portals = new Map<string, Item[]>();
+  for (const item of initial.items) {
+    if (item.source !== "Avenue" && item.source !== "ChildsMath") continue;
+    const key = item.source + "|" + initial.courses[item.c];
+    portals.set(key, [...(portals.get(key) || []), item]);
+  }
+  const originalNow = Date.now;
+  const clockStart = Date.parse("2026-12-30T15:00:00Z");
+  let now = clockStart;
+  Date.now = () => now;
+  let nextTab = 0;
+  let scheduled = false;
+  let alarmPeriod = 0;
+  let selected = "";
+  let profileTheme = "Ocean";
+  let themeAuthorized = true;
+  let toolbarIcon = "";
+  const events = new Map<string, (...args: any[]) => any>();
+  const event = (name: string) => ({
+    addListener: (fn: (...args: any[]) => any) => events.set(name, fn),
+  });
+  const courseIds = new Map(
+    initial.courses.map((code, i) => [String(100 + i), code]),
+  );
+  const childCourses = initial.courses.filter((c) =>
+    ["MATH 1ZA3", "MATH 1B03"].includes(c),
+  );
+  const childPath = (code: string) =>
+    C + (code === "MATH 1ZA3" ? "1zStuff/" : "1bStuff/");
+  const due = (i: Item) => i.date + (i.time ? " " + i.time : "");
+  async function collect(url: string, source: string, expand: boolean) {
+    const u = new URL(url);
+    const path = u.pathname;
+    if (source === "Avenue") {
+      if (path === "/d2l/home")
+        fixture(
+          url,
+          "McMaster University",
+          [],
+          [...courseIds].map(([id, c]) =>
+            element(c + " Fall 2026", A + "/d2l/home/" + id),
+          ),
+          [],
+        );
+      else {
+        const id = u.searchParams.get("ou") || path.split("/").at(-1);
+        const c = courseIds.get(id || "")!;
+        const isDates = path.includes("/lms/");
+        const quizzes = path.includes("/quizzing/");
+        const rows = (portals.get("Avenue|" + c) || []).filter((i) =>
+          quizzes ? i.type !== "Assignment" : i.type === "Assignment",
+        );
+        fixture(
+          url,
+          (isDates ? "Assignments - " : "Homepage - ") + c + " Fall 2026",
+          [],
+          isDates
+            ? []
+            : [
+                element(
+                  "Assignments",
+                  A + "/d2l/lms/dropbox/dropbox.d2l?ou=" + id,
+                ),
+                element(
+                  "Quizzes",
+                  A + "/d2l/lms/quizzing/quizzing.d2l?ou=" + id,
+                ),
+              ],
+          isDates ? rows.map((i) => i.title + "\nDue on " + due(i)) : [],
+        );
+      }
+    } else if (source === "ChildsMath") {
+      if (path.endsWith("main_intro.php"))
+        fixture(
+          url,
+          "childsmath Intro Page",
+          [],
+          childCourses.map((c) =>
+            element(c + " F26", childPath(c) + "student_admin.php"),
+          ),
+          [],
+        );
+      else if (path.endsWith("student_admin.php")) {
+        selected = path.includes("1zStuff") ? "MATH 1ZA3" : "MATH 1B03";
+        fixture(
+          url,
+          "Student Admin Page",
+          [selected + " F26"],
+          [element("Course Information", childPath(selected) + "announce.php")],
+          [],
+        );
+      } else {
+        assert.equal(url, childPath(selected) + "announce.php");
+        fixture(
+          url,
+          "Course Information",
+          [],
+          [],
+          [],
+          selected +
+            " F26\nImportant Dates\n" +
+            (portals.get("ChildsMath|" + selected) || [])
+              .map((i) => i.title + ": " + due(i))
+              .join("\n"),
+        );
+      }
+    } else
+      throw Error("Mosaic should not be checked within its daily interval");
+    return await collectVisible(source, expand);
+  }
+
+  const chromeMock = {
+    action: {
+      setIcon: async ({ path }: { path: Record<string, string> }) => {
+        toolbarIcon = path["32"];
+      },
+    },
+    runtime: {
+      id: "synthetic",
+      onMessage: event("message"),
+      onStartup: event("startup"),
+      onInstalled: event("installed"),
+    },
+    storage: {
+      local: {
+        get: async () => structuredClone(storage),
+        set: async (v: Record<string, unknown>) =>
+          Object.assign(storage, structuredClone(v)),
+        remove: async (keys: string[]) =>
+          keys.forEach((k) => delete storage[k]),
+      },
+    },
+    alarms: {
+      onAlarm: event("alarm"),
+      get: async () =>
+        scheduled
+          ? { name: alarmName, periodInMinutes: alarmPeriod }
+          : undefined,
+      create: async (_: string, v: { periodInMinutes: number }) => {
+        scheduled = true;
+        alarmPeriod = v.periodInMinutes;
+      },
+      clear: async () => {
+        scheduled = false;
+      },
+    },
+    tabs: {
+      query: async () =>
+        [...tabs].map(([id, url]) => ({ id, url, status: "complete" })),
+      create: async ({ url }: { url: string }) => {
+        tabs.set(++nextTab, url);
+        return { id: nextTab };
+      },
+      get: async (id: number) => ({
+        id,
+        url: tabs.get(id),
+        status: "complete",
+      }),
+      update: async (id: number, { url }: { url: string }) => {
+        tabs.set(id, url);
+        return { id };
+      },
+      remove: async (id: number) => {
+        tabs.delete(id);
+      },
+    },
+    scripting: {
+      executeScript: async ({
+        target,
+        args,
+      }: {
+        target: { tabId: number };
+        args: any[];
+      }) => {
+        const url = tabs.get(target.tabId)!;
+        if (url.startsWith(S)) {
+          const [action, payload, handle] = args;
+          if (action === "appearance") {
+            assert.equal(handle, "synthetic");
+            return [
+              {
+                result: themeAuthorized
+                  ? { ok: true, payload: { theme: profileTheme } }
+                  : { ok: false, status: 401 },
+              },
+            ];
+          }
+          if (action === "disconnect") return [{ result: { ok: true } }];
+          if (action === "get")
+            return [
+              {
+                result: {
+                  ok: true,
+                  payload: {
+                    handle: "synthetic",
+                    courses: read().courses,
+                    start: initial.start,
+                    finish: initial.finish,
+                    zone: initial.zone,
+                    discover: initial.autoCourses,
+                  },
+                },
+              },
+            ];
+          if (action === "pair") return [{ result: { ok: true } }];
+          assert.equal(action, "sync");
+          const result = ingestCompanion(read(), payload.reports as Report[]);
+          db.prepare("UPDATE planner SET data = ?").run(
+            JSON.stringify(result.data),
+          );
+          receipts.push(...result.receipts);
+          return [
+            { result: { ok: true, payload: { receipts: result.receipts } } },
+          ];
+        }
+        // DOM globals only exist in this isolated test; the collector reads them synchronously.
+        return [{ result: await collect(url, args[0], args[1]) }];
+      },
+    },
+  };
+  Object.defineProperty(globalThis, "chrome", {
+    configurable: true,
+    value: chromeMock,
+  });
+  const message = (type: string, extra = {}) =>
+    new Promise<any>((resolve) =>
+      events.get("message")!({ type, ...extra }, { id: "synthetic" }, resolve),
+    );
+  async function tick(minutes: number) {
+    now = clockStart + minutes * minute;
+    const count = receipts.length;
+    assert.ok(scheduled, "a real alarm must be registered before it can fire");
+    events.get("alarm")!({ name: alarmName });
+    for (let i = 0; i < 2000; i++) {
+      await new Promise((r) => setTimeout(r, 10));
+      if (!(await message("state")).running) return receipts.slice(count);
+    }
+    throw Error("Alarm did not finish");
+  }
+  try {
+    await import("../extension/worker.js");
+    assert.equal((await message("pair")).ok, true);
+    assert.equal(
+      scheduled,
+      true,
+      "Pairing with default automatic checks must register an alarm",
+    );
+    assert.equal(alarmPeriod, 30);
+    assert.equal(storage.theme, "Ocean");
+    assert.match(toolbarIcon, /Ocean\/icon-32.png$/);
+    profileTheme = "Violet";
+    assert.equal((await message("theme")).theme, "Violet");
+    assert.match(toolbarIcon, /Violet\/icon-32.png$/);
+    themeAuthorized = false;
+    profileTheme = "Honey";
+    assert.equal((await message("theme")).theme, "Violet");
+    themeAuthorized = true;
+    tabs.clear(); // user closes planner and all portal tabs, leaving Chrome running
+    assert.equal((await message("theme")).theme, "Violet");
+    assert.equal(tabs.size, 0);
+    storage.last = {
+      Avenue: clockStart,
+      ChildsMath: clockStart,
+      Mosaic: clockStart,
+    };
+    const add = (source: string, code: string, title: string) => {
+      const key = source + "|" + code;
+      portals.set(key, [
+        ...(portals.get(key) || []),
+        {
+          title,
+          date: "2026-12-31",
+          time: "23:59",
+          type: "Assignment",
+        } as Item,
+      ]);
+    };
+    add("Avenue", "COMPSCI 1MD3", "Synthetic background assignment");
+    add("ChildsMath", "MATH 1ZA3", "Assignment #987");
+    const first = await tick(30);
+    assert.deepEqual(
+      first.map((r) => [r.source, r.added, r.skipped]),
+      [["Avenue", 1, 0]],
+    );
+    assert.equal(read().items.length, initial.items.length + 1);
+    assert.equal(storage.theme, "Honey");
+    assert.match(toolbarIcon, /Honey\/icon-32.png$/);
+    const second = await tick(60);
+    assert.deepEqual(
+      second.map((r) => [r.source, r.added, r.skipped]),
+      [
+        ["ChildsMath", 1, 0],
+        ["Avenue", 0, 0],
+      ],
+    );
+    assert.equal(read().items.length, initial.items.length + 2);
+    const third = await tick(120);
+    assert.ok(
+      third.every(
+        (r) =>
+          r.added === 0 && r.updated === 0 && r.held === 0 && r.skipped === 0,
+      ),
+    );
+    assert.equal(read().items.length, initial.items.length + 2);
+    assert.deepEqual(
+      read().items.filter((i) => initial.items.some((o) => o.id === i.id)),
+      initial.items,
+    );
+    assert.equal(tabs.size, 0);
+    console.log(
+      "PLAYGROUND",
+      JSON.stringify({
+        baseline: initial.items.length,
+        final: read().items.length,
+        first,
+        second,
+        repeat: third,
+        tabs: tabs.size,
+      }),
+    );
+    await message("settings", { automatic: false, follow: true });
+    assert.equal(scheduled, false);
+    // If a stale alarm event arrives after disabling, no request may occur.
+    const before = receipts.length;
+    events.get("alarm")!({ name: alarmName });
+    await new Promise((r) => setTimeout(r, 20));
+    assert.equal(receipts.length, before);
+    await message("settings", { automatic: true, follow: true });
+    scheduled = false;
+    events.get("startup")!();
+    await new Promise((r) => setTimeout(r, 20));
+    assert.equal(scheduled, true);
+    await message("disconnect");
+    assert.equal(storage.theme, undefined);
+    assert.match(toolbarIcon, /Sakura\/icon-32.png$/);
+  } finally {
+    Date.now = originalNow;
+    db.close();
+    for (const key of ["chrome", "document", "location", "getComputedStyle"])
+      Reflect.deleteProperty(globalThis, key);
+  }
+});

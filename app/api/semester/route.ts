@@ -1,0 +1,159 @@
+import { boundedJson } from "@/app/server/request-json";
+import { empty, type Data } from "@/app/model";
+import { applyDelta, type PlannerDelta } from "@/app/planner/delta";
+import { locKey } from "@/app/planner/location";
+import { valid } from "@/app/planner/validation";
+import { send } from "@/app/server/push";
+import {
+  json,
+  keep,
+  secret,
+  load,
+  loadPlanner,
+  owner,
+  readRevision,
+  write,
+} from "@/app/server/store";
+import { medals } from "@/app/social/achievements";
+
+export const dynamic = "force-dynamic";
+export async function GET(req: Request) {
+  const id = await owner(req);
+  if (!id) return json(null, 401);
+  if (new URL(req.url).searchParams.has("revisionOnly"))
+    return json({ revision: await readRevision(id) });
+  return json(await loadPlanner(id));
+}
+
+export async function PUT(req: Request) {
+  const id = await owner(req);
+  if (!id) return json(null, 401);
+  if (!req.headers.get("content-type")?.startsWith("application/json"))
+    return json(null, 415);
+  const parsed = await boundedJson(req, 2000000);
+  if (!parsed.ok) return json(null, parsed.status);
+  const body = parsed.value as {
+    data?: Data;
+    patch?: PlannerDelta;
+    revision: number;
+  } | null;
+  if (!body) return json(null, 400);
+  const { revision } = body;
+  if (!Number.isSafeInteger(revision) || revision < 0) return json(null, 400);
+  const old = await load(id);
+  if (old.revision !== revision) return json({ revision: old.revision }, 409);
+  const data = body.patch ? applyDelta(old.data, body.patch) : body.data;
+  if (!data || !valid(data)) return json(null, 400);
+  data.companionDraft = old.data.companionDraft;
+  data.companionReviewed = old.data.companionReviewed;
+  // Course rows are append-only, so stable IDs and existing logs remain meaningful.
+  if (data.courses.length < old.data.courses.length) return json(null, 400);
+  const byId = new Map(old.data.items.map((i) => [i.id, i]));
+  const incomingIds = new Set(data.items.map((i) => i.id));
+  if (
+    old.data.items.some(
+      (i) =>
+        i.type === "Class" && i.status === "Attended" && !incomingIds.has(i.id),
+    )
+  )
+    return json(null, 403);
+  for (const i of data.items) {
+    const saved = byId.get(i.id);
+    if (
+      saved?.type === "Class" &&
+      saved.status === "Attended" &&
+      (i.type !== "Class" || i.status !== "Attended")
+    )
+      return json(null, 403);
+    if (i.type === "Class") {
+      if (
+        i.status === "Attended" &&
+        (!saved ||
+          saved.status !== "Attended" ||
+          locKey(saved) !== locKey(i) ||
+          saved.date !== i.date ||
+          saved.time !== i.time ||
+          saved.end !== i.end)
+      )
+        return json(null, 403);
+      i.checkedAt = saved?.checkedAt;
+    }
+  }
+  const result = await write(old, data);
+  if (result) {
+    const names = medals
+      .filter(([key]) => data.earned?.[key] && !old.data.earned?.[key])
+      .map((m) => m[1]);
+    if (names.length)
+      await send(id, "Medal earned · " + names.join(" · ")).catch(() => {});
+  }
+  return result
+    ? json({
+        ...result,
+        earned: data.earned,
+        tables: data.tables,
+        solo: data.solo,
+        courseIds: data.courseIds,
+      })
+    : json(null, 409);
+}
+
+// Reset is separate from ordinary append-only edits. Only the authenticated
+// account can request it; keep one private, exportable snapshot for recovery.
+export async function POST(req: Request) {
+  const id = await owner(req);
+  if (!id) return json(null, 401);
+  if (!req.headers.get("content-type")?.startsWith("application/json"))
+    return json(null, 415);
+  const parsed = await boundedJson(req, 10000);
+  if (!parsed.ok) return json(null, parsed.status);
+  const body = parsed.value as {
+    action?: string;
+    confirm?: string;
+    term?: string;
+    start?: string;
+    finish?: string;
+    zone?: string;
+    school?: string;
+  } | null;
+  if (!body || body.action !== "reset" || body.confirm !== "RESET")
+    return json(null, 400);
+  const old = await load(id);
+  if (old.data.solo)
+    return json({ message: "Finish your study timer first." }, 409);
+  const next: Data = {
+    ...structuredClone(empty),
+    term: body.term ?? "",
+    start: body.start ?? "",
+    finish: body.finish ?? "",
+    zone: body.zone ?? old.data.zone,
+    school: body.school ?? old.data.school,
+    goal: old.data.goal,
+    autoCourses: true,
+  };
+  if (!valid(next))
+    return json(
+      { message: "Choose valid semester dates and a term name." },
+      400,
+    );
+  if (old.data.courses.length) {
+    const backup = { revision: old.revision, data: old.data };
+    await keep("semester-backup:" + id, backup);
+    const saved = await secret("semester-backup:" + id);
+    if (
+      saved?.revision !== old.revision ||
+      JSON.stringify(saved.data) !== JSON.stringify(old.data)
+    )
+      return json(
+        { message: "Could not verify your backup; nothing cleared." },
+        503,
+      );
+  }
+  const result = await write(old, next, undefined, {
+    solo: undefined,
+    newCourseIds: true,
+  });
+  return result
+    ? json({ revision: result.revision })
+    : json({ message: "Planner changed. Retry the reset." }, 409);
+}

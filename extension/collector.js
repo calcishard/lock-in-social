@@ -1,0 +1,476 @@
+// Runs in the isolated extension world. No cookies, storage, requests,
+// window application globals, hidden fields, assessment contents or raw HTML.
+export async function collectVisible(source, expandMenu = false) {
+  const path = location.pathname.toLowerCase();
+  if (
+    source === "Mosaic" &&
+    ![
+      "csprd.mcmaster.ca",
+      "mosaic.mcmaster.ca",
+      "timetabletooutlook.mcmaster.ca",
+      "mytimetable.mcmaster.ca",
+    ].includes(location.hostname)
+  )
+    return { status: "unavailable" };
+  if (/login|logout|signin|signout|auth/.test(path))
+    return { status: "sign_in" };
+  if (
+    /attempt|submit|question|assessment_attempt|quiz_start|takequiz/.test(path)
+  )
+    return { status: "unavailable" };
+  // The ChildsMath course-selection and information pages are the only
+  // supported routes; never inspect an open assignment, answers or marks page.
+  if (
+    source === "ChildsMath" &&
+    !/^\/childsa\/forms\/(?:main_intro\.php|[a-z0-9]+stuff\/(?:student_admin|announce)\.php)$/i.test(
+      path,
+    )
+  )
+    return { status: "unavailable" };
+  const title = document.title.slice(0, 240);
+  const pageKind =
+    source === "Avenue"
+      ? /\/d2l\/home\/\d+/.test(path)
+        ? "course"
+        : /\/d2l\/home/.test(path)
+          ? "roster"
+          : /\/lms\/(?:dropbox|quizzing)/.test(path)
+            ? "dates"
+            : "content"
+      : source === "ChildsMath"
+        ? /main_intro/.test(path)
+          ? "roster"
+          : /student_admin/.test(path)
+            ? "course"
+            : "dates"
+        : "schedule";
+  const visible = (e) =>
+    !!(
+      e &&
+      e.getClientRects().length &&
+      getComputedStyle(e).visibility !== "hidden"
+    );
+  const text = (e, n = 300) =>
+    String(e?.innerText || e?.textContent || "")
+      .replace(/\s+/g, " ")
+      .trim()
+      .slice(0, n);
+  // Prioritize the actual roster and navigation component trees over unrelated
+  // homepage widgets. The old breadth-first cap never reached enrollment cards.
+  function shadowRoots() {
+    const roots = [],
+      urgent = [document],
+      other = [],
+      seen = new Set();
+    while ((urgent.length || other.length) && roots.length < 450) {
+      const root = urgent.shift() || other.shift();
+      if (seen.has(root)) continue;
+      seen.add(root);
+      roots.push(root);
+      for (const e of root.querySelectorAll("*"))
+        if (e.shadowRoot) {
+          const priority =
+            /D2L-(?:MY-COURSES|CARD|NAVIGATION|DROPDOWN|MENU|TAB)/.test(
+              e.tagName,
+            );
+          (priority ? urgent : other).push(e.shadowRoot);
+        }
+    }
+    return roots;
+  }
+  let roots = shadowRoots();
+  const all = (s) =>
+    roots.flatMap((r) => [...r.querySelectorAll(s)]).filter(visible);
+  // Only on temporary course home tabs, expand the ordinary navigation menu.
+  // We never click an assignment, quiz, attempt or assessment action.
+  if (source === "Avenue" && expandMenu && /^\/d2l\/home\/\d+\/?$/.test(path)) {
+    const menu = all(
+      'button[aria-haspopup="true"][aria-expanded="false"]',
+    ).find((e) => text(e, 60) === "Assessments");
+    if (menu) {
+      menu.click();
+      await new Promise((resolve) => setTimeout(resolve, 700));
+      roots = shadowRoots();
+    }
+  }
+  const headings = all("h1,h2,h3,[role=heading],d2l-navigation-course-selector")
+    .slice(0, 24)
+    .map((e) => text(e, 180));
+  if (source === "Mosaic") {
+    // Visible selected term / page labels, not hidden input or form state.
+    for (const e of all("select,span,label,b,strong,h4")) {
+      const value =
+        e.tagName === "SELECT"
+          ? e.selectedOptions[0]?.textContent || ""
+          : text(e, 100);
+      if (
+        /^(?:Your Timetable - )?(?:20\d{2}\s+(?:Winter|Fall|Spring|Summer)|(?:Winter|Fall|Spring|Summer)\s+20\d{2})(?:\s+Term)?$/i.test(
+          value.trim(),
+        )
+      )
+        headings.push(value.trim());
+    }
+  }
+  // The ChildsMath information page puts the selected course in a banner,
+  // rather than in an h1. Keep only the course code and term, not the banner.
+  const infoPanel =
+    source === "ChildsMath" && /\/announce\.php$/i.test(path)
+      ? document.querySelector("#column2")
+      : null;
+  if (infoPanel && visible(infoPanel)) {
+    const courseLabel = String(infoPanel.innerText || "").match(
+      /\b[A-Z]{2,12}\s+\d[A-Z][A-Z0-9]\d(?:\/\d[A-Z][A-Z0-9]\d)?\s+[FW]\d{2}\b/i,
+    );
+    if (courseLabel) headings.push(courseLabel[0]);
+  }
+  const selectedTerm =
+    source === "Avenue"
+      ? all('[aria-selected="true"],[aria-current="true"],d2l-tab[selected]')
+          .map((e) => text(e, 100))
+          .find((s) =>
+            /^(?:20\d{2}\s+(?:Winter|Fall|Spring|Summer)|(?:Winter|Fall|Spring|Summer)\s+20\d{2})(?:\s+Term)?$/i.test(
+              s,
+            ),
+          )
+      : undefined;
+  const context = [title, ...headings].join(" ");
+  if (
+    source === "Mosaic" &&
+    !(
+      /timetable|class schedule|meeting schedule|my schedule|weekly schedule/i.test(
+        context,
+      ) || location.hostname === "timetabletooutlook.mcmaster.ca"
+    )
+  )
+    return { status: "unavailable" };
+  // Only listing pages; do not read assessment question pages even if their URL is generic.
+  if (
+    source === "Avenue" &&
+    !/\/d2l\/(?:home|le\/(?:content|lessons|calendar|news)|lms\/(?:dropbox\/(?:user\/folders_list|dropbox)|quizzing\/(?:user\/quizzes_list|quizzing)))/.test(
+      path,
+    )
+  )
+    return { status: "unavailable" };
+  if (
+    source === "ChildsMath" &&
+    !/important dates|assignment(?:s| list| due dates)|test dates|my courses|course list|course selection|childsmath|student admin page|intro page|course information/i.test(
+      context,
+    )
+  )
+    return { status: "unavailable" };
+  if (
+    /\b(?:question \d+|attempt in progress|submit quiz|assessment attempt)\b/i.test(
+      context,
+    )
+  )
+    return { status: "unavailable" };
+  const tables = [],
+    grid = [];
+  // Map calendar columns using real table row/column spans; only import the
+  // explicitly displayed dates. Never extrapolate a weekly view across a term.
+  if (source === "Mosaic")
+    for (const table of all("table").slice(0, 35)) {
+      const rows = [...table.rows];
+      if (rows.length > 250) continue;
+      const occupied = [],
+        days = new Map();
+      for (let y = 0; y < rows.length; y++) {
+        occupied[y] ||= [];
+        let x = 0;
+        for (const cell of rows[y].cells) {
+          while (occupied[y][x]) x++;
+          const width = Math.min(cell.colSpan || 1, 24),
+            height = Math.min(cell.rowSpan || 1, 250);
+          const value = text(cell, 550);
+          if (
+            width === 1 &&
+            /\b(?:Mon|Tue|Wed|Thu|Fri|Sat|Sun)(?:day|sday|nesday|rsday|urday)?\b/i.test(
+              value,
+            ) &&
+            /\b(?:Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)[a-z]*\.?\s+\d{1,2}\b/i.test(
+              value,
+            ) &&
+            value.length < 65
+          )
+            days.set(x, value);
+          else if (
+            width === 1 &&
+            days.has(x) &&
+            /\b[A-Z]{2,10}\s*\d[A-Z][A-Z0-9]\d\b/i.test(value) &&
+            /\d{1,2}:\d{2}/.test(value)
+          )
+            grid.push({ day: days.get(x), text: value });
+          for (let a = y; a < Math.min(rows.length, y + height); a++) {
+            occupied[a] ||= [];
+            for (let b = x; b < x + width; b++) occupied[a][b] = true;
+          }
+          x += width;
+        }
+      }
+    }
+  const safeHref = (a) => {
+    if (!a || !visible(a)) return "";
+    try {
+      const u = new URL(a.href, location.href);
+      if (
+        u.origin !== location.origin ||
+        u.protocol !== "https:" ||
+        u.username ||
+        u.password ||
+        /login|logout|auth|session|token|attempt|submit|question/i.test(
+          u.pathname,
+        ) ||
+        [...u.searchParams].some(
+          ([k, v]) =>
+            !/^(ou|id|file|module|page|assign)$/i.test(k) ||
+            !/^\d{1,12}$/.test(v),
+        )
+      )
+        return "";
+      u.hash = "";
+      return u.href;
+    } catch {
+      return "";
+    }
+  };
+  const linkOf = (e) => safeHref(e?.querySelector("a[href]"));
+  for (const table of all("table,[role=table],d2l-table").slice(0, 30)) {
+    const rows = [...table.querySelectorAll("tr,[role=row]")].filter(visible);
+    const header = rows.find((r) => r.querySelector("th,[role=columnheader]"));
+    if (!header) continue;
+    const headers = [...header.querySelectorAll("th,[role=columnheader]")].map(
+      (e) => text(e, 100),
+    );
+    if (
+      !headers.some((h) =>
+        /assignment|quiz|title|name|course|subject|class|due|deadline|start date|time|component/i.test(
+          h,
+        ),
+      )
+    )
+      continue;
+    // Explicit assessment lists or schedule grids only.
+    if (
+      source !== "Mosaic" &&
+      !headers.some((h) => /due|deadline|closes?|end date/i.test(h))
+    )
+      continue;
+    if (source === "Mosaic" && !headers.some((h) => /date|time/i.test(h)))
+      continue;
+    const relevant =
+      /frequency|assignment|quiz|title|name|course|subject|class|due|deadline|closes?|end date|start|time|component|section|day|room|location|facility|release|open|available|posted|item|event|assessment|activity|folder|type/i;
+    const data = rows
+      .filter((r) => r !== header)
+      .slice(0, 400)
+      .map((r) =>
+        [...r.querySelectorAll("td,[role=cell]")].slice(0, 20).map((e, i) =>
+          relevant.test(headers[i] || "")
+            ? {
+                text:
+                  source === "Mosaic"
+                    ? String(e.innerText || e.textContent || "")
+                        .trim()
+                        .slice(0, 1000)
+                    : text(e, 300),
+                href: linkOf(e),
+              }
+            : { text: "" },
+        ),
+      );
+    if (data.length) tables.push({ headers, rows: data });
+  }
+  const cards = [],
+    datedLines = [];
+  // Brightspace's assignment table stores names and due dates in the first
+  // row-header cell. Do not read grades, submissions, feedback or attempts.
+  if (
+    source === "Avenue" &&
+    /\/lms\/(?:dropbox\/(?:user\/folders_list|dropbox)|quizzing\/(?:user\/quizzes_list|quizzing))\.d2l$/i.test(
+      path,
+    )
+  ) {
+    for (const table of all("table").slice(0, 15)) {
+      for (const r of [...table.rows].slice(0, 400)) {
+        const c = r.cells[0];
+        if (!visible(c)) continue;
+        const value = String(c.innerText || "")
+          .trim()
+          .slice(0, 500);
+        if (/\b(?:Due on\b|Ends on\b|End Date:)/i.test(value))
+          datedLines.push(value);
+      }
+    }
+  }
+  // ChildsMath's Important Dates is a plain list of coursework labels, not a
+  // due-date table. Do not visit the adjacent assignment or answer links.
+  if (infoPanel && visible(infoPanel)) {
+    const panelText = String(infoPanel.innerText || "");
+    if (/Important Dates|Assignment Due Dates|Test Dates/i.test(panelText)) {
+      const label =
+        /^(?:Assignment|Test|Quiz|Midterm|Final(?: Exam)?|Matlab Lab|Lab)\s*(?:#?\d+)?\s*:\s*.+/i;
+      const lines = [...infoPanel.querySelectorAll("li")]
+        .filter(visible)
+        .map((e) => String(e.innerText || "").trim())
+        .concat(panelText.split(/\r?\n/).map((s) => s.trim()));
+      for (const value of new Set(lines)) {
+        if (value.length <= 400 && label.test(value)) datedLines.push(value);
+      }
+    }
+  }
+  if (source !== "Mosaic")
+    for (const e of all("[role=listitem],li,d2l-card,d2l-list-item").slice(
+      0,
+      400,
+    )) {
+      const heading = e.querySelector("h2,h3,h4,[role=heading],a[href]");
+      if (!heading || !visible(heading)) continue;
+      // Require an explicit labelled due date in a compact card, not arbitrary page text.
+      const s = text(e, 600);
+      const due = s.match(
+        /\b(?:Due(?: date)?|Deadline|Closes?)\s*[:–-]?\s*((?:[A-Za-z]{3,9}\.?\s+\d{1,2}(?:,?\s+20\d{2})?|20\d{2}[-/]\d{1,2}[-/]\d{1,2})(?:\s+(?:at\s+)?\d{1,2}:\d{2}\s*(?:AM|PM)?)?)/i,
+      );
+      if (!due) continue;
+      const release = s.match(
+        /\b(?:Release(?: date)?|Available from|Opens?)\s*[:–-]?\s*((?:[A-Za-z]{3,9}\.?\s+\d{1,2}(?:,?\s+20\d{2})?|20\d{2}[-/]\d{1,2}[-/]\d{1,2}))/i,
+      );
+      cards.push({
+        title: text(heading, 160),
+        due: due[1],
+        release: release?.[1],
+        course: text(e.querySelector("[data-course-name],.course-name"), 100),
+        href: safeHref(heading) || linkOf(heading),
+      });
+    }
+  const materials = [];
+  if (source === "Avenue" && /\/d2l\/le\/content\//.test(path)) {
+    for (const a of all("a[href]").slice(0, 500)) {
+      if (
+        /\/d2l\/le\/content\/\d+\/viewContent\/\d+\/View/i.test(
+          a.getAttribute("href") || "",
+        ) &&
+        !/quiz|test|exam|assignment|submit/i.test(text(a, 160))
+      )
+        materials.push({ title: text(a, 160), href: safeHref(a) });
+    }
+  }
+  if (
+    source === "ChildsMath" &&
+    /important dates|course list|assignments/i.test(context)
+  ) {
+    for (const a of all("a[href]").slice(0, 150))
+      if (
+        /syllabus|course outline|lecture notes|course material/i.test(
+          text(a, 160),
+        )
+      )
+        materials.push({ title: text(a, 160), href: safeHref(a) });
+  }
+  // Navigation candidates are visible links only, never generated API routes.
+  const navigation = [];
+  if (source === "Avenue") {
+    const courseId = path.match(/^\/d2l\/home\/(\d+)\/?$/)?.[1];
+    const shown = all("a[href]").slice(0, 600);
+    // The normal Assessments menu also contains ordinary navigation anchors
+    // when closed. Browser background tabs may not keep the dropdown open.
+    // Only accept exact Assignments/Quizzes links for this same course ID;
+    // never inspect hidden course data or construct an undocumented route.
+    const menuLinks = courseId
+      ? roots
+          .flatMap((r) => [...r.querySelectorAll("a[href]")])
+          .filter((a) => {
+            const label = (
+              a.getAttribute("aria-label") ||
+              a.textContent ||
+              ""
+            ).trim();
+            if (!/^(Assignments|Quizzes)$/i.test(label)) return false;
+            try {
+              const u = new URL(a.href, location.href);
+              return (
+                u.origin === location.origin &&
+                /^\/d2l\/lms\/(?:dropbox\/(?:user\/folders_list|dropbox)|quizzing\/(?:user\/quizzes_list|quizzing))\.d2l$/i.test(
+                  u.pathname,
+                ) &&
+                u.searchParams.get("ou") === courseId &&
+                [...u.searchParams].every(
+                  ([k, v]) => /^(ou|isprv)$/.test(k) && /^\d+$/.test(v),
+                )
+              );
+            } catch {
+              return false;
+            }
+          })
+      : [];
+    for (const a of new Set([...menuLinks, ...shown])) {
+      let u;
+      try {
+        u = new URL(a.href, location.href);
+      } catch {
+        continue;
+      }
+      if (u.origin !== location.origin) continue;
+      const href = u.pathname + u.search;
+      const label =
+        text(a, 160) || (a.getAttribute("aria-label") || "").slice(0, 160);
+      const courseHome = /^\/d2l\/home\/\d+\/?$/.test(u.pathname) && !u.search;
+      const list =
+        /^\/d2l\/(?:le\/content\/\d+\/Home|le\/lessons\/\d+|lms\/dropbox\/(?:user\/folders_list|dropbox)\.d2l|lms\/quizzing\/(?:user\/quizzes_list|quizzing)\.d2l)$/i.test(
+          u.pathname,
+        ) &&
+        [...u.searchParams].every(
+          ([k, v]) => /^(ou|isprv)$/.test(k) && /^\d+$/.test(v),
+        );
+      if ((courseHome || list) && label)
+        navigation.push({
+          title: label,
+          href: u.origin + href,
+          courseHome,
+          dateList: list && /\/lms\//i.test(u.pathname),
+        });
+    }
+  }
+  if (source === "ChildsMath")
+    for (const a of all("a[href]").slice(0, 200)) {
+      const u = new URL(a.href, location.href);
+      if (u.origin !== location.origin) continue;
+      const label = text(a, 160);
+      const courseHome =
+        /^\/childsa\/forms\/[a-z0-9]+Stuff\/student_admin\.php$/i.test(
+          u.pathname,
+        ) &&
+        /^\s*[A-Z]{2,12}\s+\d[A-Z][A-Z0-9]\d(?:\/\d[A-Z][A-Z0-9]\d)?\s+[FW]\d{2}\s*$/i.test(
+          label,
+        ) &&
+        [...u.searchParams].every(([k, v]) => k === "Term" && /^[01]$/.test(v));
+      const info =
+        /^\/childsa\/forms\/[a-z0-9]+Stuff\/announce\.php$/i.test(u.pathname) &&
+        ((/^Course Information$/i.test(label) && !u.search) ||
+          (/^Important Dates$/i.test(label) &&
+            [...u.searchParams].every(
+              ([k, v]) => k === "comp" && /^\d{1,3}$/.test(v),
+            )));
+      if (courseHome || info)
+        navigation.push({
+          title: label,
+          href: u.origin + u.pathname + u.search,
+          courseHome,
+          dateList: info,
+        });
+    }
+  return {
+    status: "visible",
+    pageKind,
+    title,
+    headings,
+    selectedTerm,
+    tables,
+    grid,
+    cards,
+    datedLines: datedLines.slice(0, 400),
+    materials,
+    navigation: [...new Map(navigation.map((n) => [n.href, n])).values()].slice(
+      0,
+      60,
+    ),
+  };
+}

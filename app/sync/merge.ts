@@ -1,0 +1,131 @@
+import { excludedCourse, itemKey } from "@/app/sync/exclusions";
+import { isWork, type Data, type Item } from "@/app/model";
+
+export const clean = (s: string) =>
+  s.toLowerCase().replace(/[^\p{L}\p{N}]/gu, "");
+export const changeKey = (i: Item) =>
+  JSON.stringify([i.external, i.date, i.time, i.end]);
+export function merge(
+  data: Data,
+  input: Item[],
+  force = false,
+  catalog = data.courses,
+) {
+  const items = [...data.items];
+  // Match only within one course and kind. Indices preserve first-match
+  // precedence, including records added earlier in this same import.
+  const buckets = new Map<string, number[]>();
+  function bucket(item: Item) {
+    const key = item.c + ":" + item.type;
+    let entries = buckets.get(key);
+    if (!entries) {
+      entries = [];
+      buckets.set(key, entries);
+    }
+    return entries;
+  }
+  items.forEach((item, index) => bucket(item).push(index));
+  const titles = items.map((item) => clean(item.title));
+  const skipped = new Set(data.skipIds);
+  const blocked = new Set(data.blockedItems);
+  const conflicts = [...(data.conflicts || [])];
+  let held = 0;
+  let added = 0,
+    updated = 0;
+  for (const i of input) {
+    if (
+      i.c < 0 ||
+      !catalog[i.c] ||
+      !i.title ||
+      !i.type ||
+      (isWork(i.type) && !i.date)
+    )
+      continue;
+    if (
+      !force &&
+      (excludedCourse(data, catalog[i.c]) ||
+        (i.external && skipped.has(i.external)) ||
+        blocked.has(itemKey(catalog[i.c], i)))
+    )
+      continue;
+    const title = clean(i.title);
+    const candidates = bucket(i);
+    const index =
+      candidates.find((position) => {
+        const old = items[position];
+        if (i.external) {
+          if (
+            old.external === i.external ||
+            i.external === i.source + "|" + old.external
+          )
+            return true;
+          if (old.external && old.source === i.source) return false;
+        }
+        const sameTitle = title
+          ? titles[position] === title
+          : old.title === i.title;
+        return i.type === "Class"
+          ? old.date === i.date && (old.time === i.time || sameTitle)
+          : sameTitle;
+      }) ?? -1;
+    if (index < 0) {
+      if (!force && i.external && skipped.has(i.external)) continue;
+      candidates.push(items.length);
+      titles.push(title);
+      items.push({ ...i, imported: true });
+      added++;
+      continue;
+    }
+    const old = items[index];
+    if (old.status === "Attended" || old.status === "Completed") continue;
+    const changed =
+      (i.date && old.date && i.date !== old.date) ||
+      ((i.time || i.external === old.external) && i.time !== old.time) ||
+      (i.end && i.end !== old.end);
+    const prev = conflicts.findIndex(
+      (q) => q.oldId === old.id && q.incoming.external === i.external,
+    );
+    if (changed && i.date) {
+      if (old.ignoredChange === changeKey(i)) {
+        if (prev >= 0) conflicts.splice(prev, 1);
+        continue;
+      }
+      if (prev >= 0 && changeKey(conflicts[prev].incoming) === changeKey(i))
+        continue;
+      const conflict = { oldId: old.id, incoming: i };
+      if (prev >= 0) conflicts[prev] = conflict;
+      else if (conflicts.length < 150) conflicts.push(conflict);
+      else
+        throw Error("Resolve outstanding date changes before importing more.");
+      held++;
+      continue;
+    }
+    if (prev >= 0) conflicts.splice(prev, 1);
+    const sameChild =
+      i.source === "ChildsMath" && i.external && old.external === i.external;
+    const next = {
+      ...old,
+      ...(sameChild ? { title: i.title } : {}),
+      ...(i.source === "ChildsMath" && !old.source ? { source: i.source } : {}),
+      date: i.date || old.date,
+      time:
+        i.time ||
+        (i.source === "ChildsMath" && i.date && i.date !== old.date
+          ? ""
+          : old.time),
+      end: i.end || old.end,
+      room: i.room || old.room,
+      url: i.url || old.url,
+      weight: i.weight || old.weight,
+      notes: old.notes || i.notes,
+      external: i.external || old.external,
+      assigned: i.sourceKey ? i.assigned : old.assigned,
+    };
+    if ((Object.keys(next) as (keyof Item)[]).some((k) => next[k] !== old[k])) {
+      titles[index] = clean(next.title);
+      items[index] = next;
+      updated++;
+    }
+  }
+  return { data: { ...data, items, conflicts }, added, updated, held };
+}

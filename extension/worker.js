@@ -1,0 +1,906 @@
+import {
+  sources,
+  parsePage,
+  discoverPage,
+  navigationTargets,
+  course,
+  termConfirmed,
+} from "./parser.js";
+import { collectVisible } from "./collector.js";
+import { siteRequest } from "./site-bridge.js";
+import { validTheme, themeName, themeIcons } from "./themes.js";
+
+import { SITE } from "./site-config.js";
+const hosts = {
+  Avenue: ["avenue.cllmcmaster.ca", "avenue.mcmaster.ca"],
+  Mosaic: [
+    "csprd.mcmaster.ca",
+    "mosaic.mcmaster.ca",
+    "mytimetable.mcmaster.ca",
+    "timetabletooutlook.mcmaster.ca",
+  ],
+  ChildsMath: ["www.childsmath.ca", "childsmath.ca"],
+};
+const entries = {
+  Avenue: "https://avenue.cllmcmaster.ca/d2l/home",
+  Mosaic: "https://timetabletooutlook.mcmaster.ca",
+  ChildsMath: "https://www.childsmath.ca/childsa/forms/main_intro.php",
+};
+const intervals = { Avenue: 30, Mosaic: 1440, ChildsMath: 60 };
+const ALARM = "lock-in-companion";
+let running = false;
+const get = async () =>
+  await chrome.storage.local.get([
+    "handle",
+    "device",
+    "automatic",
+    "follow",
+    "results",
+    "last",
+    "message",
+    "remembered",
+    "activeSource",
+    "theme",
+  ]);
+const set = async (values) => chrome.storage.local.set(values);
+// Chrome alarms may disappear after a restart or extension update. Preserve
+// an existing timer rather than postponing its next check every time we pair.
+async function ensureAlarm(automatic) {
+  if (!automatic) {
+    await chrome.alarms.clear(ALARM);
+    return;
+  }
+  const alarm = await chrome.alarms.get(ALARM);
+  if (alarm?.periodInMinutes !== 30)
+    await chrome.alarms.create(ALARM, { periodInMinutes: 30 });
+}
+const delay = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+// A discarded/loading tab or a stalled fetch must never block another portal.
+async function bounded(task, ms = 8000) {
+  let timer;
+  try {
+    return await Promise.race([
+      task,
+      new Promise((_, reject) => {
+        timer = setTimeout(
+          () => reject(Error("Page or connection timed out")),
+          ms,
+        );
+      }),
+    ]);
+  } finally {
+    clearTimeout(timer);
+  }
+}
+function origin(url) {
+  try {
+    return new URL(url).origin;
+  } catch {
+    return "";
+  }
+}
+function sourceFor(url) {
+  try {
+    const u = new URL(url);
+    if (u.protocol !== "https:") return "";
+    return sources.find((s) => hosts[s].includes(u.hostname)) || "";
+  } catch {
+    return "";
+  }
+}
+async function tabComplete(id, timeout = 5000) {
+  const start = Date.now();
+  while (Date.now() - start < timeout) {
+    const tab = await chrome.tabs.get(id).catch(() => null);
+    if (!tab) return null;
+    if (tab.status === "complete") return tab;
+    await delay(300);
+  }
+  return chrome.tabs.get(id).catch(() => null);
+}
+async function siteTab(mode) {
+  const tabs = await chrome.tabs.query({ url: SITE + "/*" });
+  const existing = tabs.find((t) => t.id && origin(t.url) === SITE);
+  if (existing) return { tab: existing, temporary: false };
+  const tab = await chrome.tabs.create({ url: SITE, active: mode === "pair" });
+  return {
+    tab: await tabComplete(tab.id),
+    temporary: mode !== "pair",
+    id: tab.id,
+  };
+}
+async function bridge(tab, action, payload, handle) {
+  if (!tab?.id || origin(tab.url) !== SITE) return { ok: false, status: 0 };
+  const [res] = await bounded(
+    chrome.scripting.executeScript({
+      target: { tabId: tab.id },
+      func: siteRequest,
+      args: [action, payload || {}, handle || ""],
+    }),
+    12000,
+  );
+  return res?.result || { ok: false, status: 0 };
+}
+// Theme reads reuse the signed-in Site session and the paired account header.
+async function setToolbarTheme(theme) {
+  await chrome.action?.setIcon({ path: themeIcons(theme) }).catch(() => {});
+}
+async function refreshTheme(tab, paired) {
+  const saved = paired || (await get());
+  if (!saved.handle || !saved.device) return;
+  if (!tab) {
+    const tabs = await chrome.tabs.query({ url: SITE + "/*" });
+    tab = tabs.find((t) => t.id && origin(t.url) === SITE);
+  }
+  if (!tab) return; // Keep the last known theme when the Site is closed.
+  const result = await bridge(tab, "appearance", null, saved.handle).catch(
+    () => null,
+  );
+  if (!result?.ok || !validTheme(result.payload?.theme)) return;
+  const current = await get();
+  if (current.handle !== saved.handle || current.device !== saved.device)
+    return;
+  if (current.theme !== result.payload.theme)
+    await set({ theme: result.payload.theme });
+  await setToolbarTheme(result.payload.theme);
+}
+async function pair() {
+  const state = await get();
+  const { tab } = await siteTab("pair");
+  const info = await bridge(tab, "get", null, "").catch(() => ({ ok: false }));
+  if (!info.ok || !info.payload?.handle)
+    throw Error(
+      "Sign into Lock In Social and complete your planner setup, then click Connect again.",
+    );
+  if (
+    !info.payload.start ||
+    !info.payload.finish ||
+    (!info.payload.courses?.length && !info.payload.discover)
+  )
+    throw Error("Save your semester dates in Lock In first.");
+  if (state.handle && state.handle !== info.payload.handle)
+    throw Error("Disconnect the existing paired account first.");
+  const device = state.device || crypto.randomUUID();
+  const res = await bridge(tab, "pair", { device }, info.payload.handle);
+  if (!res.ok)
+    throw Error("Could not pair this browser. Sign into Lock In and retry.");
+  await set({
+    handle: info.payload.handle,
+    device,
+    automatic: state.automatic ?? true,
+    message:
+      "Connected. Open your university portal pages and select Sync now.",
+  });
+  await ensureAlarm(state.automatic ?? true);
+  await refreshTheme(tab).catch(() => {});
+  return await get();
+}
+async function readTab(tab, source, expandMenu = false) {
+  if (!tab?.id || sourceFor(tab.url) !== source)
+    return { status: "unavailable" };
+  try {
+    const results = await bounded(
+      chrome.scripting
+        .executeScript({
+          target: {
+            tabId: tab.id,
+            ...(source === "Mosaic" ? { allFrames: true } : {}),
+          },
+          func: collectVisible,
+          args: [source, expandMenu],
+        })
+        .catch(() =>
+          source === "Mosaic"
+            ? chrome.scripting.executeScript({
+                target: { tabId: tab.id },
+                func: collectVisible,
+                args: [source, expandMenu],
+              })
+            : [],
+        ),
+      6000,
+    );
+    const usable = results.map((r) => r.result).filter(Boolean);
+    const page = usable.find(
+      (p) => p.status === "visible" && (p.tables?.length || p.grid?.length),
+    ) ||
+      usable.find((p) => p.status === "visible") ||
+      usable[0] || { status: "unavailable" };
+    return { ...page, revisit: revisitUrl(tab.url, source, page) };
+  } catch {
+    return { status: "unavailable" };
+  }
+}
+// Only remember previously displayed, recognized listing pages with public
+// numeric resource IDs; never retain session URLs, login URLs, or assessment URLs.
+function revisitUrl(url, source, page) {
+  if (page.status !== "visible" || sourceFor(url) !== source) return "";
+  try {
+    const u = new URL(url);
+    if (
+      u.username ||
+      u.password ||
+      u.port ||
+      u.hash ||
+      [...u.searchParams].some(
+        ([k, v]) =>
+          !/^(ou|id|page|assign|isprv)$/i.test(k) || !/^\d{1,12}$/.test(v),
+      )
+    )
+      return "";
+    const title = [page.title, ...page.headings].join(" ");
+    if (
+      source === "Avenue" &&
+      !/^\/d2l\/(?:home(?:\/\d+)?\/?|le\/content\/\d+\/Home|le\/lessons\/\d+|lms\/dropbox\/user\/folders_list\.d2l|lms\/quizzing\/user\/quizzes_list\.d2l)$/i.test(
+        u.pathname,
+      )
+    )
+      return "";
+    if (
+      source === "Mosaic" &&
+      (u.hostname !== "timetabletooutlook.mcmaster.ca" ||
+        u.search ||
+        !page.tables.length)
+    )
+      return "";
+    if (
+      source === "ChildsMath" &&
+      (!/important dates|assignment list|course list|my courses/i.test(title) ||
+        !/\/(?:important_?dates|assignment_?list|assignments|course_?list|student_?courses)\.php$/i.test(
+          u.pathname,
+        ))
+    )
+      return "";
+    return u.href;
+  } catch {
+    return "";
+  }
+}
+async function revisit(urls, source, seen, deadline) {
+  const pages = [];
+  for (const url of urls.slice(0, 16)) {
+    if (Date.now() >= deadline) break;
+    if (seen.has(url) || sourceFor(url) !== source) continue;
+    seen.add(url);
+    const created = await chrome.tabs.create({ url, active: false });
+    try {
+      const tab = await tabComplete(created.id);
+      if (sourceFor(tab?.url) !== source) {
+        pages.push({
+          status: /login|signin|auth/i.test(tab?.url || "")
+            ? "sign_in"
+            : "unavailable",
+        });
+        continue;
+      }
+      pages.push(await readTab(tab, source, true));
+    } finally {
+      await chrome.tabs.remove(created.id).catch(() => {});
+    }
+  }
+  return pages;
+}
+// Brightspace's ordinary Assignments and Quizzes pages use the enrolled
+// course's numeric ID. The paths below are the same student-facing menu
+// destinations observed on the live portal, not API endpoints or attempts.
+// Use only course IDs from term-confirmed, visible roster cards.
+export function avenueDateTargets(pages, cfg) {
+  const result = new Map();
+  for (const page of pages) {
+    if (page.pageKind !== "roster" || page.status !== "visible") continue;
+    for (const item of navigationTargets(page, cfg, "Avenue")) {
+      if (!item.courseHome) continue;
+      const confirmed = termConfirmed(item.title, cfg);
+      if (
+        confirmed !== true &&
+        !(
+          confirmed === null &&
+          termConfirmed(page.selectedTerm || "", cfg) === true
+        )
+      )
+        continue;
+      const c = course(item.title, cfg);
+      const u = new URL(item.href);
+      const id = u.pathname.match(/^\/d2l\/home\/(\d{1,12})\/?$/)?.[1];
+      if (!c || !id || sourceFor(u.href) !== "Avenue" || u.search || u.hash)
+        continue;
+      for (const path of [
+        "/d2l/lms/dropbox/dropbox.d2l",
+        "/d2l/lms/quizzing/quizzing.d2l",
+      ]) {
+        const href = u.origin + path + "?ou=" + id;
+        result.set(href, { href, depth: 2, dateList: true, expectedCourse: c });
+      }
+    }
+  }
+  return [...result.values()];
+}
+
+// ChildsMath remembers a course selection in the portal's session. Reuse a
+// single temporary tab for the selected course and its linked information.
+// Do not change any of the user's own open tabs or use assignment/marks links.
+async function followChildsMath(pages, cfg, deadline) {
+  const roster = pages.filter(
+    (p) => p.status === "visible" && p.pageKind === "roster",
+  );
+  const targets = [
+    ...new Map(
+      roster
+        .flatMap((p) => navigationTargets(p, cfg, "ChildsMath"))
+        .filter((x) => x.courseHome)
+        .map((x) => [x.href, x]),
+    ).values(),
+  ].slice(0, 8);
+  let visits = 0;
+  for (const target of targets) {
+    if (Date.now() >= deadline) break;
+    const expected = course(target.title, cfg);
+    if (!expected) continue;
+    const created = await chrome.tabs.create({
+      url: target.href,
+      active: false,
+    });
+    visits++;
+    try {
+      let tab = await tabComplete(created.id);
+      let page = await readTab(tab, "ChildsMath");
+      const matches = (p) =>
+        p.status === "visible" &&
+        course([p.title, ...(p.headings || [])].join(" "), cfg) === expected &&
+        termConfirmed([p.title, ...(p.headings || [])].join(" "), cfg) === true;
+      if (
+        !matches(page) ||
+        !page.navigation?.some((x) => x.dateList || !x.courseHome)
+      ) {
+        await delay(400);
+        tab = await tabComplete(created.id, 2500);
+        page = await readTab(tab, "ChildsMath");
+      }
+      if (!matches(page)) {
+        pages.push({ status: "unavailable", failure: "course_mismatch" });
+        continue;
+      }
+      pages.push(page);
+      const followed = new Set();
+      for (let n = 0; n < 2 && Date.now() < deadline; n++) {
+        // The collector only exposes the ordinary Course Information and
+        // Important Dates navigation links. Prioritize the latter if present.
+        const link = navigationTargets(page, cfg, "ChildsMath")
+          .filter((x) => !x.courseHome && !followed.has(x.href))
+          .sort(
+            (a, b) =>
+              Number(/^Important Dates$/i.test(b.title)) -
+              Number(/^Important Dates$/i.test(a.title)),
+          )[0];
+        if (!link) break;
+        followed.add(link.href);
+        // Preserve tab context (the original code opened a new tab here).
+        // The URL is an observed portal link, not an inferred endpoint.
+        await chrome.tabs.update(created.id, { url: link.href });
+        visits++;
+        tab = await tabComplete(created.id);
+        page = await readTab(tab, "ChildsMath");
+        if (
+          !matches(page) ||
+          page.pageKind !== "dates" ||
+          !page.datedLines?.length
+        ) {
+          await delay(500);
+          page = await readTab(
+            await tabComplete(created.id, 2500),
+            "ChildsMath",
+          );
+        }
+        if (!matches(page) || page.pageKind !== "dates") {
+          pages.push({
+            status: "unavailable",
+            attemptedDateList: true,
+            failure: "course_mismatch",
+          });
+          break;
+        }
+        pages.push({ ...page, attemptedDateList: true });
+        if (page.datedLines?.length) break;
+      }
+    } finally {
+      await chrome.tabs.remove(created.id).catch(() => {});
+    }
+  }
+  return visits;
+}
+
+// Prioritize dates over content pages and course-home menu rendering.
+export async function followPortal(pages, cfg, source, seen, deadline) {
+  if (source === "ChildsMath") return followChildsMath(pages, cfg, deadline);
+  const queue = avenueDateTargets(pages, cfg);
+  function enqueue(page, depth) {
+    if (page.status !== "visible" || depth >= 2) return;
+    const targets = navigationTargets(page, cfg, source);
+    const next = targets.map((item) => ({
+      href: item.href,
+      depth: depth + 1,
+      dateList: item.dateList || /\/lms\//i.test(item.href),
+    }));
+    // Existing ordinary links supplement the roster-derived requests.
+    queue.push(
+      ...next.filter((x) => x.dateList),
+      ...next.filter((x) => !x.dateList),
+    );
+  }
+  for (const page of pages) enqueue(page, 0);
+  let visits = 0;
+  const cap = 48;
+  const concurrency = 3;
+  async function visit(next) {
+    const created = await chrome.tabs.create({ url: next.href, active: false });
+    try {
+      const tab = await tabComplete(created.id);
+      if (sourceFor(tab?.url) !== source) {
+        pages.push({
+          status: "unavailable",
+          attemptedDateList: !!next.dateList,
+          failure: "redirect",
+        });
+        return;
+      }
+      let page = await readTab(tab, source, true);
+      const correct = (p) =>
+        p.status === "visible" &&
+        (!next.expectedCourse ||
+          (p.pageKind === "dates" &&
+            course(p.title, cfg) === next.expectedCourse &&
+            termConfirmed(p.title, cfg) !== false));
+      const ready = (p) =>
+        correct(p) &&
+        (p.pageKind === "course"
+          ? p.navigation?.some((x) => !x.courseHome)
+          : p.pageKind === "dates"
+            ? p.datedLines?.length || p.tables?.length || p.cards?.length
+            : p.navigation?.length || p.tables?.length || p.materials?.length);
+      if (!ready(page) && page.status !== "sign_in" && Date.now() < deadline) {
+        await delay(800);
+        page = await readTab(await tabComplete(created.id, 2500), source, true);
+      }
+      if (next.expectedCourse && !correct(page)) {
+        pages.push({
+          status: "unavailable",
+          attemptedDateList: true,
+          failure: "course_mismatch",
+        });
+        return;
+      }
+      pages.push({
+        ...page,
+        attemptedDateList: !!next.dateList,
+        // The target came from a term-confirmed visible roster and the
+        // destination's course title was checked above.
+        ...(next.expectedCourse ? { verifiedCourse: next.expectedCourse } : {}),
+      });
+      enqueue(page, next.depth);
+    } finally {
+      await chrome.tabs.remove(created.id).catch(() => {});
+    }
+  }
+  // Equivalent menu aliases and direct student listing URLs refer to the same
+  // course/list. Never open both just because their URL spelling differs.
+  function visitKey(href) {
+    try {
+      const u = new URL(href),
+        match = u.pathname.match(/^\/d2l\/lms\/(dropbox|quizzing)\//i);
+      if (match && u.searchParams.has("ou"))
+        return u.origin + "/" + match[1] + "/" + u.searchParams.get("ou");
+    } catch {}
+    return href;
+  }
+  const visited = new Set([...seen].map(visitKey));
+  while (queue.length && visits < cap && Date.now() < deadline) {
+    const batch = [];
+    while (queue.length && batch.length < concurrency && visits < cap) {
+      const next = queue.shift(),
+        key = visitKey(next.href);
+      if (visited.has(key) || sourceFor(next.href) !== source) continue;
+      visited.add(key);
+      visits++;
+      batch.push(next);
+    }
+    await Promise.allSettled(batch.map(visit));
+  }
+  return visits;
+}
+function combine(pages, cfg, source) {
+  const visible = pages.filter((p) => p.status === "visible");
+  let items = visible.flatMap((p) => parsePage(p, cfg, source));
+  // Same identity may appear in multiple pages. Keep differing dates for the
+  // server to flag, but remove identical repeated records before transmission.
+  items = [...new Map(items.map((i) => [JSON.stringify(i), i])).values()].slice(
+    0,
+    400,
+  );
+  const outcome = visible.length
+    ? "partial"
+    : pages.some((p) => p.status === "sign_in")
+      ? "sign_in"
+      : pages.length
+        ? "unavailable"
+        : "open_required";
+  const courses = [
+    ...new Set(visible.flatMap((p) => discoverPage(p, cfg, source))),
+  ].slice(0, 16);
+  return { source, outcome, items, courses };
+}
+async function sync(manual) {
+  if (running) return await get();
+  running = true;
+  let connection;
+  try {
+    const saved = await get();
+    if (!saved.handle || !saved.device) throw Error("Connect Lock In first.");
+    if (!manual && !saved.automatic) return saved;
+    const now = Date.now();
+    const due = ["Mosaic", "ChildsMath", "Avenue"].filter(
+      (s) => manual || now - (saved.last?.[s] || 0) >= intervals[s] * 60000,
+    );
+    if (!due.length) return saved;
+    await set({
+      message: "Checking selected portal pages…",
+    });
+    connection = await siteTab("sync");
+    const info = await bridge(connection.tab, "get", null, saved.handle).catch(
+      () => ({ ok: false }),
+    );
+    if (!info.ok || info.payload?.handle !== saved.handle)
+      throw Error(
+        "Open Lock In and sign into the paired account. No records sent.",
+      );
+    await refreshTheme(connection.tab, saved).catch(() => {});
+    const cfg = info.payload;
+    if ((!cfg.courses?.length && !cfg.discover) || !cfg.start || !cfg.finish)
+      throw Error("Configure your semester in Lock In.");
+    if (
+      !["America/Toronto", "America/New_York", "Canada/Eastern"].includes(
+        cfg.zone,
+      )
+    )
+      throw Error("Set your McMaster planner to Eastern time before syncing.");
+    const tabs = await chrome.tabs.query({});
+    const remembered = { ...saved.remembered };
+    const errors = [];
+    let total = 0;
+    let awaitingReview = false;
+    for (const source of due) {
+      const deadline =
+        Date.now() +
+        (source === "Avenue" ? 70000 : source === "ChildsMath" ? 35000 : 20000);
+      await set({
+        message: "Checking " + source + "…",
+        activeSource: source,
+      });
+      try {
+        const matching = tabs
+          .filter((t) => sourceFor(t.url) === source)
+          .slice(0, 20);
+        const pages = await Promise.all(
+          matching.map((t) => readTab(t, source)),
+        );
+        if (
+          (manual || saved.automatic) &&
+          (!matching.length ||
+            ((source === "Avenue" || source === "ChildsMath") &&
+              !pages.some((p) => p.pageKind === "roster"))) &&
+          (!matching.length || saved.follow !== false)
+        ) {
+          const opened = await chrome.tabs.create({
+            url: entries[source],
+            active: false,
+          });
+          try {
+            const tab = await tabComplete(opened.id);
+            if (sourceFor(tab?.url) === source) {
+              let page = await readTab(tab, source, true);
+              if (
+                source === "Avenue" &&
+                page.status === "visible" &&
+                !page.navigation?.some((x) => x.courseHome)
+              ) {
+                await delay(800);
+                page = await readTab(
+                  await tabComplete(opened.id, 2500),
+                  source,
+                  true,
+                );
+              }
+              pages.push(page);
+            } else
+              pages.push({
+                status: /login|signin|auth|microsoftonline/i.test(
+                  tab?.url || "",
+                )
+                  ? "sign_in"
+                  : "unavailable",
+              });
+          } finally {
+            await chrome.tabs.remove(opened.id).catch(() => {});
+          }
+        }
+        const seen = new Set(matching.map((t) => t.url));
+        if (!manual && saved.automatic)
+          pages.push(
+            ...(await revisit(
+              remembered[source] || [],
+              source,
+              seen,
+              deadline,
+            )),
+          );
+        if (
+          (source === "Avenue" || source === "ChildsMath") &&
+          (manual || saved.automatic) &&
+          saved.follow !== false
+        )
+          await followPortal(pages, cfg, source, seen, deadline);
+        remembered[source] = [
+          ...new Set([
+            ...pages.map((p) => p.revisit).filter(Boolean),
+            ...(remembered[source] || []),
+          ]),
+        ].slice(0, 16);
+        const report = combine(pages, cfg, source);
+        const counts = (kind) =>
+          pages.filter((p) => p.status === "visible" && p.pageKind === kind)
+            .length;
+        const dated = pages.reduce(
+          (sum, p) =>
+            sum + (p.datedLines?.length || 0) + (p.cards?.length || 0),
+          0,
+        );
+        const candidates = pages.reduce(
+          (sum, p) =>
+            sum +
+            navigationTargets(p, cfg, source).filter((x) => !x.courseHome)
+              .length,
+          0,
+        );
+        const dateLinks = new Set(
+          pages.flatMap((p) =>
+            navigationTargets(p, cfg, source)
+              .filter(
+                (x) => x.dateList || /\/lms\/|announce\.php/i.test(x.href),
+              )
+              .map((x) => x.href),
+          ),
+        ).size;
+        const rosterDates =
+          source === "Avenue" ? avenueDateTargets(pages, cfg).length : 0;
+        const attempts = pages.filter((p) => p.attemptedDateList).length;
+        const failed = pages.filter(
+          (p) => p.attemptedDateList && p.status !== "visible",
+        ).length;
+        // Local counts only: do not upload page content for diagnostics.
+        const byCourse = new Map();
+        if (source === "Avenue") {
+          for (const p of pages) {
+            if (p.status !== "visible" || p.pageKind !== "dates") continue;
+            const code = p.verifiedCourse || course(p.title, cfg);
+            if (!code) continue;
+            const count = byCourse.get(code) || { seen: 0, matched: 0 };
+            count.seen += (p.datedLines?.length || 0) + (p.cards?.length || 0);
+            byCourse.set(code, count);
+          }
+          for (const item of report.items) {
+            if (!byCourse.has(item.course)) continue;
+            const count = byCourse.get(item.course);
+            count.matched++;
+          }
+        }
+        const breakdown = [...byCourse]
+          .filter(([_, v]) => v.seen || v.matched)
+          .map(([c, v]) => c + ": " + v.matched + "/" + v.seen)
+          .join("; ");
+        const trace =
+          source === "Mosaic"
+            ? ""
+            : ` Scanned ${counts("roster")} roster, ${counts("course")} course, ${counts("dates")} date lists; ${candidates} matching list links (${dateLinks} date links; ${rosterDates} roster-derived list targets), ${attempts} date visits, ${failed} unavailable, ${dated} dated rows/cards.${breakdown ? " By course (matched/dated): " + breakdown + "." : ""}`;
+        const res = await bridge(
+          connection.tab,
+          "sync",
+          { device: saved.device, reports: [report] },
+          saved.handle,
+        );
+        if (!res.ok)
+          throw Error(
+            res.payload?.message || "Lock In did not accept the import.",
+          );
+        // Refresh the course roster between portals. E.g. Mosaic resolves a
+        // shared ChildsMath course label before the ChildsMath check.
+        const updated = await bridge(
+          connection.tab,
+          "get",
+          null,
+          saved.handle,
+        ).catch(() => null);
+        if (updated?.ok && updated.payload?.handle === saved.handle)
+          Object.assign(cfg, updated.payload);
+        const receipt = res.payload?.receipts?.find((r) => r.source === source);
+        if (!receipt) throw Error("Lock In did not confirm the import.");
+        if (receipt.pending !== undefined) awaitingReview = true;
+        const current = await get();
+        const detail =
+          pages.some(
+            (p) =>
+              p.status === "visible" &&
+              /fall|winter|summer|spring/i.test(
+                [p.title, ...(p.headings || [])].join(" "),
+              ),
+          ) && !report.items.length
+            ? "No matching semester records; check the selected term."
+            : !report.items.length && report.outcome === "partial"
+              ? "No matching records across " +
+                pages.length +
+                " checked page(s). Open the course assignment or Important Dates list and retry."
+              : "";
+        await set({
+          results: [
+            { ...receipt, detail: detail + trace, pages: pages.length },
+            ...(current.results || []).filter((r) => r.source !== source),
+          ],
+          last: { ...current.last, [source]: now },
+          remembered,
+        });
+        total += receipt.added + receipt.updated;
+      } catch (e) {
+        const current = await get();
+        errors.push(source);
+        await set({
+          results: [
+            {
+              source,
+              outcome: "unavailable",
+              added: 0,
+              updated: 0,
+              held: 0,
+              skipped: 0,
+              at: new Date().toISOString(),
+              detail:
+                e instanceof Error ? e.message : "Could not check this source.",
+            },
+            ...(current.results || []).filter((r) => r.source !== source),
+          ],
+        });
+      }
+    }
+    await set({
+      message: awaitingReview
+        ? "Scan complete. Open Lock In to review and confirm your first import."
+        : (total
+            ? total + " new or updated records saved."
+            : "Check complete. See each portal's status below.") +
+          (errors.length ? " Retry: " + errors.join(", ") + "." : ""),
+      activeSource: "",
+    });
+    return await get();
+  } finally {
+    if (connection?.temporary && connection.id)
+      await chrome.tabs.remove(connection.id).catch(() => {});
+    running = false;
+    await set({ activeSource: "" });
+  }
+}
+async function disconnect() {
+  const saved = await get();
+  const tabs = await chrome.tabs.query({ url: SITE + "/*" });
+  const tab = tabs.find((t) => origin(t.url) === SITE);
+  if (tab && saved.device && saved.handle)
+    await bridge(
+      tab,
+      "disconnect",
+      { device: saved.device },
+      saved.handle,
+    ).catch(() => {});
+  await chrome.alarms.clear(ALARM);
+  await chrome.storage.local.remove([
+    "handle",
+    "device",
+    "results",
+    "last",
+    "automatic",
+    "remembered",
+    "theme",
+  ]);
+  await setToolbarTheme("Sakura");
+  await set({
+    message:
+      "Disconnected locally. You can revoke any remaining pairing under Import & sync in Lock In.",
+  });
+  return await get();
+}
+chrome.runtime.onMessage.addListener((msg, sender, reply) => {
+  if (sender.id !== chrome.runtime.id || sender.tab) return false;
+  (async () => {
+    switch (msg.type) {
+      case "state": {
+        const state = await get();
+        if (
+          !running &&
+          (state.activeSource ||
+            /^(Checking selected portal pages|Checking .*…|Testing .*…)/.test(
+              state.message || "",
+            ))
+        ) {
+          await set({
+            message: "Previous scan interrupted. Click Sync now to retry.",
+            activeSource: "",
+          });
+          return { ...(await get()), running };
+        }
+        return { ...state, running };
+      }
+      case "theme":
+        await refreshTheme().catch(() => {});
+        return { ...(await get()), running };
+      case "pair":
+        return pair();
+      case "sync":
+        if (!running)
+          void sync(true).catch((e) =>
+            set({
+              message: e instanceof Error ? e.message : "Sync failed.",
+              activeSource: "",
+            }),
+          );
+        return { ...(await get()), running };
+      case "disconnect":
+        return disconnect();
+      case "open":
+        if (entries[msg.source])
+          await chrome.tabs.create({ url: entries[msg.source] });
+        return get();
+      case "settings": {
+        const automatic = msg.automatic === true,
+          follow = msg.follow === true;
+        await set({ automatic, follow });
+        await ensureAlarm(automatic);
+        return get();
+      }
+      default:
+        throw Error("Unknown action");
+    }
+  })()
+    .then((value) => reply({ ok: true, ...value }))
+    .catch(async (e) => {
+      const message = e instanceof Error ? e.message : "Sync failed.";
+      await set({ message });
+      reply({ ok: false, ...(await get()) });
+    });
+  return true;
+});
+chrome.alarms.onAlarm.addListener((alarm) => {
+  if (alarm.name === ALARM)
+    void sync(false).catch((e) =>
+      set({
+        message: e instanceof Error ? e.message : "Automatic sync failed.",
+      }),
+    );
+});
+function restoreAlarm() {
+  void get()
+    .then(async (s) => {
+      await setToolbarTheme(s.handle ? themeName(s.theme) : "Sakura");
+      await ensureAlarm(!!(s.handle && s.device && s.automatic));
+    })
+    .catch((e) =>
+      set({
+        message:
+          e instanceof Error
+            ? e.message
+            : "Could not restore automatic checks.",
+      }),
+    );
+}
+chrome.runtime.onStartup.addListener(restoreAlarm);
+chrome.runtime.onInstalled?.addListener(restoreAlarm);
+
+// A normal website navigation also refreshes the toolbar badge. No new tabs.
+chrome.tabs.onUpdated?.addListener((_id, change, tab) => {
+  if (change.status === "complete" && origin(tab.url) === SITE)
+    void refreshTheme(tab).catch(() => {});
+});

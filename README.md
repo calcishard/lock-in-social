@@ -1,68 +1,66 @@
-# Lock In!
+# Lock In Social
 
-Plan a semester, run a focus timer and collect medals with friends. Everyone starts with a blank planner. Bring your own courses, timetable and study goals.
+An independent study planner for McMaster students: coursework, study plans, attendance, exam review, achievements, friends, groups and study tables. The companion extension imports supported student-facing listings without storing university credentials.
 
-**Friends need accounts on the same server.** Two separate installations have separate databases. This repository contains a self-hosted React and Node app. You can use the planner and social features without ChatGPT or a school account.
+## Architecture
 
-## Run locally
+- **Next.js (App Router) on Vercel:** UI and authenticated route handlers in `app/api`. There is no separate always-on application server.
+- **Turso (libSQL):** persistent SQLite-compatible database. Drizzle schema and versioned migrations are in `db/` and `drizzle/`. `db/sql.ts` handles parameterized raw SQL and atomic batches. Planner writes retain revision-based compare-and-set checks.
+- **Clerk:** verified McMaster email sign-in via a one-time email code. Server-side authorization uses signed sessions and a verified primary `@mcmaster.ca` address. A mailbox is not proof of enrolment.
+- **Vercel Blob:** private image storage. All photo access is brokered by authenticated application routes; direct public blob URLs are not used.
+- **Companion:** Manifest V3 extension. No ChatGPT account, Chat2L or Sites service is needed. Browser-side university sessions are used only to read supported user-facing listing pages. Background checks require Chrome running and active portal sessions.
+- **PWA:** service worker and Web Push; existing revision polling stays in place. Notifications require opt-in and the correct production origin.
 
-Install Node.js 24 or newer with npm. From the repository root, run
+## Local development
+
+Use Node.js 22.13 or newer (Vercel project runtime: 22.x). Copy `.env.example` to `.env.local`; do not commit the latter.
 
 ```sh
 npm ci
+npm run db:migrate
 npm run dev
 ```
 
-Open [localhost:3000](http://localhost:3000). The development command builds once and starts the server. Restart it after editing the source. SQLite creates the database automatically.
+For isolated DB development use `TURSO_DATABASE_URL=file:./local.db` instead; do not point tests at a real database. Set Clerk development keys for local sign-in. Without keys the app displays a setup message and APIs reject unauthenticated requests. A private Blob store is required for image operations.
 
-Create a username and a password of at least 12 characters. Save your password in a password manager. This version has no email recovery. Choose your term, first and last dates, time zone, daily study goal and 1–16 courses. The school field is optional. You can add or rename courses in Settings. Renaming a course keeps its history. Each account has one active planner.
+```sh
+npm run check
+npm run build
+```
 
-## Your first week
+## Deploy to Vercel (fresh pilot)
 
-- **Overview** shows today's plan, upcoming work, streak and earned medals. Use **Edit profile** to change the banner, avatar and colour theme.
-- **Add item** lets you enter a class, assignment, reading, test or note. Select a course shortcut to see just that course. Add release dates to put assignments on the plan from day one.
-- **Import & sync** accepts calendar files, pasted dates and text-based syllabus PDFs. Choose Timetable for a class calendar. Check the preview before importing. Scanned pages may need text pasted manually.
-- **Daily planner** is where you start the timer, log minutes and mark a review. Finish your timer on the device where you started it. Saved work follows your account. Return to the tab to refresh changes from another device.
-- **Timetable** shows the selected week. Optional check-in uses a room pin you save during class and a fresh location reading within 40 metres. You can forget pins in Settings.
-- **Exam plan**, **Practice**, **Grades** and **Progress** help you adjust study time and review your results. Grades and study logs are self-reported.
+1. Create a project from the migration branch in Vercel. Framework: Next.js. Root: repository root. Set Node.js 22.x. Do not deploy the Sites branch. Use preview access restrictions during setup.
+2. Create a new empty Turso database, preferably in a nearby region. Generate a database token and copy its URL and token into Vercel's Environment Variables. Put the same values in a secure local `.env.local` only for migration. Run `npm run db:migrate` **once against the new database** before opening the pilot. Re-running applies only pending tracked migrations. Do not migrate automatically on every deployment or run against the old Sites database.
+3. Create a Clerk application. For the private pilot use development keys with a controlled test cohort. In User & authentication, enable required email and email verification code for sign-up/sign-in; disable password, social connections and other sign-in methods. Enable the `mcmaster.ca` domain allowlist if available. The app independently checks the verified primary email domain even if dashboard restrictions are misconfigured. Set the sign-in/sign-up URLs listed in the template.
+4. Connect a **private** Vercel Blob store in the project's Storage tab. Vercel injects `BLOB_READ_WRITE_TOKEN`.
+5. Set `LOCK_IN_ORIGIN` to the final HTTPS origin. Deploy after environment variables are set. Open the sign-in page, receive a real McMaster verification code and confirm that a new account has an empty planner. Use a second test account to verify data isolation and friend/group permissions. Before public launch, purchase a custom domain and follow Clerk's production DNS setup; production Clerk does not support `*.vercel.app` as the application domain.
+6. Run the companion package command with the actual deployed origin:
+   ```sh
+   npm run extension:package -- https://your-project.vercel.app
+   ```
+   Load `outputs/extension` unpacked via `chrome://extensions` (Developer mode). The script also outputs a ZIP when the `zip` utility is installed. This rebuilds the host permission, worker target and review link for the destination. If the origin changes, rebuild, reload and re-pair. Do not use the old Sites companion or publish a package with the placeholder origin.
+7. Verify initial import review, excluded courses, repeated background checks, profile theme switching, attendance, push subscriptions and account deletion with two accounts. No old users, course data, or demo friends are seeded.
 
-## Study together
-
-1. Open **Friends** and copy your username. A classmate can enter it with or without the @.
-2. Accept or decline under **Requests**. Senders can cancel pending requests. Only accepted friends can open each other's profiles. Select **Preview my profile** to see what they see.
-3. In **Sharing**, add a bio and choose whether to share your running timer status or join the weekly board. Both options start off. Friends can start their own timer alongside yours without seeing your subject. Presence expires if the timer stops sending updates. The board counts up to four hours a day and resets Monday in each person's time zone.
-4. Open **Achievements** to see all 18 medals, from five minutes of study to a 90-day streak or 500 hours. Tap a medal for its requirements. The server awards medals when you save. They stay on your profile after later edits.
-
-Friends can see your username, bio, theme, pictures, level, earned medals and unlock dates. Their view excludes your school, timetable, subjects, grades, notes, locations, individual study logs and locked-medal progress. Requests reveal usernames only. There is no public profile directory. Removing a friend revokes access on the next request. Blocking also stops new requests. Unblocking leaves the two accounts disconnected. As with any shared image, removing access cannot recall a copy someone already saved.
-
-To try this on one computer, create two accounts in separate browser profiles or use one private window. Send a request, accept it in the other window and log five minutes to earn First spark. Refresh Friends to see the medal.
-
-## Optional connections
-
-Calendar subscriptions support selected Avenue and Outlook timetable feeds. ChildsMath has a separate import option. Other schools can use file imports or a compatible agent. No portal accounts, personal feeds, existing registrations or scheduled tasks are included.
-
-To use an agent, open **Settings → Connect a compatible MCP client**. Create a personal token and store it in the client's secret settings. Configure the client to send JSON-RPC POST requests to `/mcp` on this server with an Authorization bearer header. The client must support bearer tokens and be able to reach the server. A token grants access to your planner tools. Never paste it into a prompt, issue or repository. Revoke or replace it in Settings.
-
-Available tools include `read_planner`, `sync_course`, `refresh_calendars`, `sync_childsmath`, `save_practice_exam` and `send_daily_brief`. The agent needs separate authorized access to source material. Use a stable source ID per item, the configured course code and term-local dates and times. Verify imports with a readback. Automated checks and daily push summaries require a separate scheduler. Test with fictional records before connecting personal accounts.
-
-## Host a small private group
-
-Run `npm ci`, `npm run build` and `npm start` from the repository root. Use one Node process, a persistent writable disk and an HTTPS reverse proxy. Static hosting alone cannot run the account service. Set environment variables in the host's configuration before starting.
+### Environment variables
 
 | Variable | Purpose |
 | --- | --- |
-| APP_ORIGIN | Exact HTTPS origin people will visit, with no path. Defaults to the local development URL. |
-| HOST | Defaults to 127.0.0.1. Set to 0.0.0.0 only on a protected network behind the proxy. |
-| PORT | Internal port, default 3000. |
-| LOCKIN_DB | Database path, default data/lockin.sqlite. Use a persistent volume. |
-| INVITE_CODE | Set a private registration code before inviting a group. Without it anyone who reaches the server can register. |
+| NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY | Clerk public frontend key |
+| CLERK_SECRET_KEY | Clerk server authentication key |
+| NEXT_PUBLIC_CLERK_SIGN_IN_URL | `/sign-in` |
+| NEXT_PUBLIC_CLERK_SIGN_UP_URL | `/sign-up` |
+| TURSO_DATABASE_URL | Remote database URL |
+| TURSO_AUTH_TOKEN | Database access token |
+| BLOB_READ_WRITE_TOKEN | Private Blob store read/write token |
+| LOCK_IN_ORIGIN | Final HTTPS application origin |
 
-The server stores password hashes and session digests. The operator can read the database, including private feeds, images and saved room coordinates. Restrict access to the database, encrypt storage and backups, and test restores. Keep database files, secrets and logs out of Git. Set request limits at the proxy. Before opening registration to the public, plan account recovery and deletion, moderation, data retention, security review and capacity testing.
+Store secrets in Vercel / local ignored environment variables; never expose them in frontend code, GitHub, the extension or shared logs. Use separate databases and provider instances for preview and production.
 
-## Development
+## Operating the pilot
 
-Run `npm run check` for TypeScript and `npm test` to rebuild and run the isolated test suite. Tests use an in-memory database and fictional accounts. They cover sign-in over HTTP, account isolation, friend permissions, image access, blocking, medals, calendar parsing and sync updates. External school logins, device location and push delivery need separate device testing.
-
-The UI starts in main.tsx and page.tsx. The social screens live in community.tsx. Change medal requirements in achievements.ts. The server checks friendships in friends-api.ts and appearance-api.ts. Database setup is in schema.sql and store.ts.
-
-MIT licensed. See [LICENSE](LICENSE) and the [Nunito font licence](nunito-LICENSE.txt).
+- Review provider usage and limits, alerts and encrypted backups. App data is not a backup of authentication or object storage.
+- Email ownership is not current enrollment or university endorsement. Do not claim official McMaster integration. Never collect MacID passwords or university session tokens.
+- Sign-in account deletion is currently separate from deleting the study planner profile: operators must delete the Clerk identity upon a verified account-erasure request. Add a fully self-service auth deletion workflow before a broad launch.
+- Database migrations, auth, Blob and installed Chrome behavior require a real hosted smoke test before launch. The local build and tests do not verify provider credentials, email delivery, or production access.
+- No old Sites data has been migrated. Keep the original deployment available until the pilot passes, and never connect a new deployment to the old database.

@@ -1,0 +1,55 @@
+// Present the actual sync receipt, not a connection-only success claim.
+export function portalStatus(state, source) {
+  // Older versions stored connection-test receipts. They are not imports.
+  const result = state.results?.find(
+    (r) => r.source === source && !r.diagnostic,
+  );
+  if (state.running && state.activeSource === source)
+    return { label: "Checking…", tone: "checking", summary: "", detail: "" };
+  if (!result)
+    return { label: "Not checked", tone: "", summary: "", detail: "" };
+  const detail = [
+    result.at ? new Date(result.at).toLocaleString() : "",
+    result.detail || "",
+  ]
+    .filter(Boolean)
+    .join(" · ");
+  if (result.outcome !== "partial")
+    return {
+      label:
+        {
+          open_required: "Open portal",
+          sign_in: "Sign in required",
+          unavailable: "Unavailable",
+        }[result.outcome] || "Check needed",
+      tone: "warn",
+      summary:
+        result.detail?.split(" Scanned ")[0] ||
+        "Open the portal and sync again.",
+      detail,
+    };
+  if (result.pending !== undefined)
+    return {
+      label: "Awaiting review",
+      tone: "pending",
+      summary: result.pending + " records · Confirm in Lock In",
+      detail,
+    };
+  const counts = [
+    result.coursesAdded ? result.coursesAdded + " courses added" : "",
+    (result.received || 0) + " detected",
+    (result.added || 0) + " new",
+    result.updated ? result.updated + " updated" : "",
+    result.held ? result.held + " held" : "",
+    result.skipped ? result.skipped + " skipped" : "",
+  ].filter(Boolean);
+  return {
+    label:
+      result.received || result.coursesAdded
+        ? "Pages checked"
+        : "No matching records",
+    tone: "ok",
+    summary: counts.join(" · "),
+    detail,
+  };
+}
