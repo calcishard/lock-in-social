@@ -3,11 +3,10 @@ import { empty, type Data } from "@/app/model";
 import { applyDelta, type PlannerDelta } from "@/app/planner/delta";
 import { locKey } from "@/app/planner/location";
 import { valid } from "@/app/planner/validation";
-import { send } from "@/app/server/push";
+import { after } from "next/server";
+import { deferPush } from "@/app/server/push";
 import {
   json,
-  keep,
-  secret,
   load,
   loadPlanner,
   owner,
@@ -91,6 +90,8 @@ export async function PUT(req: Request) {
   } catch (error) {
     if (error instanceof Error && error.message === "Storage limit reached")
       return json({ message: "Planner storage limit reached." }, 413);
+    if (error instanceof Error && /course code/i.test(error.message))
+      return json({ message: error.message }, 409);
     throw error;
   }
   if (result) {
@@ -98,7 +99,7 @@ export async function PUT(req: Request) {
       .filter(([key]) => data.earned?.[key] && !old.data.earned?.[key])
       .map((m) => m[1]);
     if (names.length)
-      await send(id, "Medal earned · " + names.join(" · ")).catch(() => {});
+      deferPush(id, "Medal earned · " + names.join(" · "), after);
   }
   return result
     ? json({
@@ -154,24 +155,17 @@ export async function POST(req: Request) {
       { message: "Choose valid semester dates and a term name." },
       400,
     );
-  if (old.data.courses.length) {
-    const backup = { revision: old.revision, data: old.data };
-    await keep("semester-backup:" + id, backup);
-    const saved = await secret("semester-backup:" + id);
-    if (
-      saved?.revision !== old.revision ||
-      JSON.stringify(saved.data) !== JSON.stringify(old.data)
-    )
-      return json(
-        { message: "Could not verify your backup; nothing cleared." },
-        503,
-      );
-  }
   const result = await write(old, next, undefined, {
     solo: undefined,
     newCourseIds: true,
   });
   return result
     ? json({ revision: result.revision })
-    : json({ message: "Planner changed. Retry the reset." }, 409);
+    : json(
+        {
+          message:
+            "Planner changed or a study session is active. Finish or discard it before resetting.",
+        },
+        409,
+      );
 }

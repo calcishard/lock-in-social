@@ -27,7 +27,7 @@ test(
             }));
             builder.onLoad({ filter: /.*/, namespace: "fixture" }, () => ({
               contents:
-                "export const SignOutButton = ({children}) => children;",
+                "export const useClerk = () => ({signOut: async () => {}});",
             }));
           },
         },

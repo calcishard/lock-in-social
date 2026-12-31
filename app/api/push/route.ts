@@ -1,11 +1,30 @@
 import { boundedJson } from "@/app/server/request-json";
-import { allowedEndpoint, keys, type Subscription } from "@/app/server/push";
-import { json, keep, owner, secret } from "@/app/server/store";
+import {
+  allowedEndpoint,
+  keys,
+  type Subscription,
+  registeredHash,
+  registerPush,
+  removePush,
+} from "@/app/server/push";
+import { json, owner } from "@/app/server/store";
+
+import { accountNamespace } from "@/app/server/account-namespace";
 
 export const dynamic = "force-dynamic";
 export async function GET(req: Request) {
   const id = await owner(req);
-  return id ? json({ key: (await keys(id)).publicKey }) : json(null, 403);
+  if (!id) return json(null, 403);
+  const hash = new URL(req.url).searchParams.get("endpointHash");
+  if (hash !== null)
+    return json({
+      namespace: accountNamespace(id),
+      registered: await registeredHash(id, hash),
+    });
+  return json({
+    key: (await keys(id)).publicKey,
+    namespace: accountNamespace(id),
+  });
 }
 
 export async function POST(req: Request) {
@@ -31,11 +50,7 @@ export async function POST(req: Request) {
     JSON.stringify(sub).length > 5000
   )
     return json(null, 400);
-  const k = "push:" + id;
-  const rest = ((await secret(k)) || []).filter(
-    (s: Subscription) => s.endpoint !== sub.endpoint,
-  );
-  if (!remove) rest.push(sub);
-  await keep(k, rest.slice(-10));
+  if (remove) await removePush(id, sub.endpoint);
+  else await registerPush(id, sub);
   return json({ ok: true });
 }

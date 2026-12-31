@@ -68,14 +68,21 @@ export function slots(data: Data, day: string) {
 
   // Work in minutes throughout the search so midnight and buffers compare correctly.
   const classes = data.items
-    .filter((item) => item.type === "Class" && item.date === day && item.time)
+    .filter(
+      (item) =>
+        item.type === "Class" &&
+        item.date === day &&
+        item.time &&
+        !data.archivedCourses?.includes(item.c),
+    )
     .map(({ time, end }) => ({
       start: minutesSinceMidnight(time),
       end: minutesSinceMidnight(end || time),
     }));
   let available = 0;
   const latestStart = 1440 - data.goal;
-  return data.times.map((preferred) => {
+  return data.times.map((preferred, c) => {
+    if (data.archivedCourses?.includes(c)) return preferred;
     let start = Math.max(minutesSinceMidnight(preferred), available);
     while (
       start <= latestStart &&

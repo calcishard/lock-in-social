@@ -113,7 +113,9 @@ export function CompanionPanel() {
           onClick={async () => {
             try {
               await post("companion", { action: "revoke" });
-              say("All companion connections revoked.");
+              say(
+                "All companion connections revoked. Each browser stops at its next authorization check; it must reconnect before scanning again.",
+              );
               refresh();
             } catch {
               say("Could not revoke. Try again.");

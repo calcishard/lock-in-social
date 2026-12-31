@@ -1,5 +1,7 @@
+import { query } from "@/db/sql";
+import { getAuthUser } from "@/app/server/auth";
 import { boundedJson } from "@/app/server/request-json";
-import { identity, json, keep, load, secret, write } from "@/app/server/store";
+import { accountFrozen, identity, json, load, write } from "@/app/server/store";
 import { type Report } from "@/app/sync/companion";
 
 import {
@@ -21,25 +23,69 @@ import {
 import { excludedCourse } from "@/app/sync/exclusions";
 
 export const dynamic = "force-dynamic";
-type CompanionState = { devices: string[] };
-const deviceKey = (id: string) => "companion-devices:" + id;
+import {
+  authorizedScan,
+  deviceCount,
+  disconnectDevice,
+  pairDevice,
+  pairedDevice,
+  revokeDevices,
+  scanContext,
+} from "@/app/server/companion-devices";
 const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
-async function state(id: string): Promise<CompanionState> {
-  const devices = await secret(deviceKey(id));
-  return {
-    devices: Array.isArray(devices) ? devices : [],
-  };
-}
+const revoked = () =>
+  json({ message: "Pairing revoked.", code: "PAIRING_REVOKED" }, 403);
 
 export async function GET(req: Request) {
   const me = await identity(req);
-  if (!me) return json(null, 401);
-  const [config, saved] = await Promise.all([load(me.id), state(me.id)]);
+  if (!me) {
+    const id = (await getAuthUser())?.userId;
+    if (
+      id &&
+      new URL(req.url).searchParams.has("device") &&
+      (await accountFrozen(id))
+    )
+      return revoked();
+    return json(null, 401);
+  }
+  const params = new URL(req.url).searchParams;
+  const paired = params.get("device");
+  if (paired && params.has("authorize")) {
+    const scope = await query(
+      "SELECT json_extract(payload,'$.semesterId') AS semesterId,json_extract(payload,'$.syncConfigVersion') AS syncConfigVersion FROM semester WHERE owner=?",
+      me.id,
+    ).first<{ semesterId: string; syncConfigVersion: number }>();
+    if (!(await pairedDevice(me.id, paired))) return revoked();
+    if (!scope?.semesterId)
+      return json({ message: "Set up your semester first." }, 409);
+    const context = await scanContext(me.id, paired, scope.semesterId);
+    if (!context)
+      return (await pairedDevice(me.id, paired))
+        ? json({ message: "semester changed." }, 409)
+        : revoked();
+    return json({
+      handle: me.handle,
+      ...scope,
+      scanToken: context.token,
+      scanExpires: context.expires,
+    });
+  }
+  const config = await load(me.id);
   const device = new URL(req.url).searchParams.get("device");
-  if (device && !saved.devices.includes(device))
-    return json({ message: "Pairing revoked." }, 403);
+  const context = device
+    ? await scanContext(me.id, device, config.data.semesterId || "")
+    : null;
+  if (device && !context)
+    return (await pairedDevice(me.id, device))
+      ? json(
+          { message: "semester changed; refresh paired configuration." },
+          409,
+        )
+      : revoked();
   return json({
     protocol,
+    scanToken: context?.token,
+    scanExpires: context?.expires,
     semesterId: config.data.semesterId,
     syncConfigVersion: config.data.syncConfigVersion,
     portalTerm: config.data.portalTerm,
@@ -79,7 +125,7 @@ export async function GET(req: Request) {
     start: config.data.start,
     finish: config.data.finish,
     zone: config.data.zone,
-    devices: saved.devices.length,
+    devices: await deviceCount(me.id),
     receipts: Object.values(config.data.companionSources || {}).flatMap((s) =>
       s.lastReceipt ? [s.lastReceipt] : [],
     ),
@@ -97,6 +143,7 @@ export async function POST(req: Request) {
   const body = parsed.value as {
     action?: string;
     device?: string;
+    scanToken?: string;
     reports?: Report[];
     protocol?: number;
     batch?: Batch;
@@ -111,9 +158,8 @@ export async function POST(req: Request) {
     omitItems?: string[];
   } | null;
   if (!body || typeof body !== "object") return json(null, 400);
-  const saved = await state(me.id);
   if (body.action === "revoke") {
-    await keep(deviceKey(me.id), []);
+    await revokeDevices(me.id);
     return json({ ok: true });
   }
   if (body.action === "discard_scan") {
@@ -175,27 +221,21 @@ export async function POST(req: Request) {
   if (typeof body.device !== "string" || !uuid.test(body.device))
     return json(null, 400);
   if (body.action === "pair") {
-    await keep(
-      deviceKey(me.id),
-      [...new Set([...saved.devices, body.device])].slice(-8),
-    );
-    return json({ ok: true });
+    return (await pairDevice(me.id, body.device))
+      ? json({ ok: true })
+      : revoked();
   }
   if (body.action === "disconnect") {
-    await keep(
-      deviceKey(me.id),
-      saved.devices.filter((x) => x !== body.device),
-    );
+    await disconnectDevice(me.id, body.device);
     return json({ ok: true });
   }
-  if (body.action !== "sync" || !saved.devices.includes(body.device))
-    return json({ message: "Pair this browser with Lock In first." }, 403);
+  if (body.action !== "sync") return json(null, 400);
+  if (!(await pairedDevice(me.id, body.device))) return revoked();
   if (body.protocol !== protocol || !body.batch)
     return json({ message: "Update Lock In Companion before syncing." }, 426);
   try {
     for (let attempt = 0; attempt < 2; attempt++) {
-      if (!(await state(me.id)).devices.includes(body.device))
-        return json({ message: "Pairing revoked." }, 403);
+      if (!(await pairedDevice(me.id, body.device))) return revoked();
       const previous = await load(me.id);
       if (
         !previous.data.start ||
@@ -203,9 +243,30 @@ export async function POST(req: Request) {
         (!previous.data.courses.length && !previous.data.autoCourses)
       )
         return json({ message: "Set up your semester first." }, 400);
+      if (
+        !body.scanToken ||
+        !(await authorizedScan(
+          me.id,
+          body.device,
+          body.scanToken,
+          previous.data.semesterId || "",
+        ))
+      )
+        return json(
+          { message: "Scan authorization expired or semester changed. Retry." },
+          409,
+        );
       const accepted = acceptBatch(previous.data, body.device, body.batch);
       const result = { ...accepted, receipts: [accepted.receipt] };
-      if (result.changed && !(await write(previous, result.data))) continue;
+      if (
+        result.changed &&
+        !(await write(previous, result.data, undefined, {
+          solo: previous.data.solo,
+          device: { id: body.device, token: body.scanToken },
+        }))
+      )
+        continue;
+      if (!(await pairedDevice(me.id, body.device))) return revoked();
       // Don't recreate revoked pairing data if a user disconnected in the meantime.
 
       return json({

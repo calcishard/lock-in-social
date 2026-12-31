@@ -1,22 +1,26 @@
 import { boundedJson } from "@/app/server/request-json";
-import { todayISO } from "@/app/dates";
-import { key, study } from "@/app/model";
 import { peers } from "@/app/server/circle";
 import { liveHosts, query, relation } from "@/app/server/group-store";
-import { identity, json, load, write } from "@/app/server/store";
-import { medals } from "@/app/social/achievements";
+import { identity, json, load } from "@/app/server/store";
 import {
   grace,
   type Chair,
   type MyChair,
   type RoomInfo,
 } from "@/app/social/rooms/room-model";
-import type { tableSessions } from "@/db/schema";
+import {
+  elapsed,
+  finishRoomSeat,
+  startRoomSeat,
+  type Seat,
+} from "@/app/server/room-lifecycle";
 
 export const dynamic = "force-dynamic";
-type Seat = typeof tableSessions.$inferSelect;
 const getSeat = (handle: string) =>
-  query("SELECT * FROM table_sessions WHERE handle=?", handle).first<Seat>();
+  query(
+    `SELECT t.*, (SELECT CAST(j.key AS INTEGER) FROM members m JOIN semester p ON p.owner=m.id JOIN json_each(p.payload,'$.courseIds') j WHERE m.handle=t.handle AND json_extract(p.payload,'$.semesterId')=t.semester_id AND j.value=t.course_id) AS resolved_course FROM table_sessions t WHERE t.handle=?`,
+    handle,
+  ).first<Seat>();
 const lost = () =>
   json({ message: "The room changed. Refresh your table." }, 409);
 const unavailable = () =>
@@ -24,12 +28,6 @@ const unavailable = () =>
 const full = () =>
   json({ message: "All six seats are taken. Try another table." }, 409);
 const running = (s: Seat, now: number) => s.started > 0 && now - s.seen < grace;
-function elapsed(s: Seat, now: number) {
-  return (
-    s.elapsed +
-    (s.started ? Math.max(0, Math.min(now, s.seen + grace) - s.started) : 0)
-  );
-}
 function chair(s: Seat, now: number): Chair {
   return {
     handle: s.handle,
@@ -43,9 +41,10 @@ function mine(s: Seat | null, now: number): MyChair | null {
   return (
     s && {
       ...chair(s, now),
-      course: s.course,
+      course: s.resolved_course ?? -1,
       day: s.day,
       session: s.session,
+      unbound: s.resolved_course == null,
       room: s.room,
     }
   );
@@ -131,52 +130,6 @@ export async function GET(req: Request) {
   }
   return snapshot(me.handle, params.get("room") || "");
 }
-async function finish(id: string, s: Seat, now: number) {
-  const ms = elapsed(s, now);
-  for (let attempt = 0; attempt < 2; attempt++) {
-    const snapshot = await load(id);
-    const { data } = snapshot;
-    if (data.tables?.last === s.session) break;
-    if ((await getSeat(s.handle))?.session !== s.session) return lost();
-    if (!data.courses[s.course])
-      return json({ message: "That course is no longer in your plan." }, 409);
-    const prior = study(data, s.day, s.course);
-    const added = Math.min(1440 - prior.mins, Math.floor(ms / 60000));
-    const total = prior.mins + added;
-    const old = { ...data.earned };
-    if (added) data.logs[key(s.day, s.course)] = { ...prior, mins: total };
-    const tables = {
-      last: s.session,
-      best: Math.max(data.tables?.best || 0, Math.floor(s.shared / 60000)),
-      visits: (data.tables?.visits || 0) + (ms >= 1500000 ? 1 : 0),
-    };
-    if (!(await write(snapshot, data, tables))) continue;
-    await query(
-      "DELETE FROM table_sessions WHERE handle=? AND session=?",
-      s.handle,
-      s.session,
-    ).run();
-    return json({
-      ms,
-      added,
-      total,
-      day: s.day,
-      course: s.course,
-      medals: medals
-        .filter(([k]) => data.earned?.[k] && !old[k])
-        .map((m) => m[1]),
-    });
-  }
-  const current = await load(id);
-  if (current.data.tables?.last === s.session)
-    await query(
-      "DELETE FROM table_sessions WHERE handle=? AND session=?",
-      s.handle,
-      s.session,
-    ).run();
-  return lost();
-}
-
 export async function POST(req: Request) {
   const me = await identity(req);
   if (!me) return json(null, 401);
@@ -190,12 +143,15 @@ export async function POST(req: Request) {
     Array.isArray(parsed.value)
   )
     return json(null, 400);
-  const { action, room, course, session } = parsed.value as {
-    action: string;
-    room: string;
-    course: number;
-    session: string;
-  };
+  const { action, room, course, session, semesterId, courseId } =
+    parsed.value as {
+      action: string;
+      room: string;
+      course: number;
+      session: string;
+      semesterId?: string;
+      courseId?: string;
+    };
   const self = me.handle,
     s = await getSeat(self),
     now = Date.now();
@@ -203,28 +159,42 @@ export async function POST(req: Request) {
     if (s) return lost();
     if (!(await rooms(self, now, undefined)).some((o) => o.id === room))
       return unavailable();
-    const { data } = await load(me.id);
+    const current = await load(me.id);
+    const { data } = current;
     if (data.solo)
       return json({ message: "Finish your solo timer first." }, 409);
     if (!Number.isInteger(course) || !data.courses[course])
       return json({ message: "Choose a course first." }, 400);
-    const inserted = await query(
-      `INSERT OR IGNORE INTO table_sessions(handle,session,room,course,day,started,elapsed,seen)
- SELECT ?,?,?,?,?,?,0,? WHERE (SELECT COUNT(*) FROM table_sessions WHERE room=? AND seen>?)<6 AND NOT EXISTS (SELECT 1 FROM semester WHERE owner=? AND json_extract(payload, '$.solo') IS NOT NULL)`,
-      self,
-      crypto.randomUUID(),
-      room,
-      course,
-      todayISO(data.zone),
-      now,
-      now,
-      room,
-      now - grace,
-      me.id,
-    ).run();
-    return inserted.changes ? snapshot(self, room) : full();
+    if (
+      !semesterId ||
+      !courseId ||
+      data.semesterId !== semesterId ||
+      data.courseIds?.[course] !== courseId
+    )
+      return json(
+        { message: "Semester or course changed. Refresh and retry." },
+        409,
+      );
+    const inserted = await startRoomSeat(current, self, room, course, now);
+    return inserted ? snapshot(self, room) : lost();
   }
   if (!s || s.session !== session) return lost();
+  if (action === "discard") {
+    await query(
+      "DELETE FROM table_sessions WHERE handle=? AND session=?",
+      self,
+      s.session,
+    ).run();
+    return snapshot(self, s.room);
+  }
+  if (s.resolved_course == null)
+    return json(
+      {
+        message:
+          "This older seat has no verified course identity. Discard the unsaved session to continue.",
+      },
+      409,
+    );
   if (!["finish", "pause", "resume", "beat", "cheer"].includes(action))
     return json(null, 400);
   const allowed = (await rooms(self, now, s.room)).some((o) => o.id === s.room);
@@ -241,7 +211,18 @@ export async function POST(req: Request) {
   const shared =
     s.shared +
     (s.started ? Math.min(grace, overlap, Math.max(0, now - s.seen)) : 0);
-  if (action === "finish") return finish(me.id, { ...s, shared }, now);
+  if (action === "finish") {
+    const result = await finishRoomSeat(me.id, { ...s, shared }, now);
+    return result
+      ? json(result)
+      : json(
+          {
+            message:
+              "Session changed or course identity is no longer valid. Refresh or discard the unsaved session.",
+          },
+          409,
+        );
+  }
   const updated = await query(
     `UPDATE table_sessions SET started=?,elapsed=?,seen=?,shared=?,cheer=? WHERE handle=? AND session=? AND seen=?
  AND (?=0 OR (SELECT COUNT(*) FROM table_sessions WHERE room=? AND seen>? AND handle<>?)<6)`,

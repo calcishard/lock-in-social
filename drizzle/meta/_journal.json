@@ -29,6 +29,20 @@
       "when": 1798664839694,
       "tag": "0003_wild_jamie_braddock",
       "breakpoints": true
+    },
+    {
+      "idx": 4,
+      "version": "6",
+      "when": 1798698257281,
+      "tag": "0004_lucky_loki",
+      "breakpoints": true
+    },
+    {
+      "idx": 5,
+      "version": "6",
+      "when": 1798698978782,
+      "tag": "0005_damp_ma_gnuci",
+      "breakpoints": true
     }
   ]
 }

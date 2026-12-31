@@ -1,4 +1,4 @@
-import { post } from "@/app/client";
+import { bindSemester, deviceKey, post } from "@/app/client";
 import { add, fmt, todayISO, weekStart } from "@/app/dates";
 import { Assignments } from "@/app/planner/assignments";
 import { CheckIn } from "@/app/planner/check-in";
@@ -59,9 +59,10 @@ export default function Planner({ viewer }: { viewer: Viewer }) {
     readNow,
     setEditing,
   } = usePlanner();
+  bindSemester(data.semesterId);
   const { courses, zone, goal } = data;
   useView(viewer.handle);
-  const storageKey = (name: string) => viewer.handle + ":" + name;
+  const storageKey = deviceKey;
   const appearance = useAppearance();
   const [coverVisible, setCoverVisible] = useState(true);
   useEffect(() => {
@@ -92,7 +93,17 @@ export default function Planner({ viewer }: { viewer: Viewer }) {
     exams,
     upcoming,
     classes: classesByDate,
-  } = useMemo(() => indexPlanner(data.items), [data.items]);
+  } = useMemo(
+    () =>
+      indexPlanner(
+        data.items.filter(
+          (i) =>
+            !data.archivedCourses?.includes(i.c) ||
+            (i.type === "Class" && i.status === "Attended"),
+        ),
+      ),
+    [data.items, data.archivedCourses],
+  );
   const classes = (d: string) => classesByDate.get(d) ?? [];
   const [today, setToday] = useState(""),
     [day, setDay] = useState(""),
@@ -172,10 +183,15 @@ export default function Planner({ viewer }: { viewer: Viewer }) {
       return () => clearTimeout(timeout);
     }
   }, [notice]);
-  const room = useStudyRoom(!!courses.length, page === "rooms", async () => {
-    await read();
-    await social.refresh();
-  });
+  const room = useStudyRoom(
+    initialLoaded,
+    page === "rooms",
+    async () => {
+      await read();
+      await social.refresh();
+    },
+    { semesterId: data.semesterId, courseIds: data.courseIds },
+  );
   const social = useFriends(
     state,
     !!timer?.start || !!room.mine?.running,
@@ -233,6 +249,23 @@ export default function Planner({ viewer }: { viewer: Viewer }) {
             manual courses are optional.
           </p>
           {recovery}
+          {room.mine && (
+            <section className="card">
+              <p>
+                Recoverable table session from your earlier planner. It cannot
+                be assigned to a new course.
+              </p>
+              <button
+                disabled={room.busy}
+                onClick={() => {
+                  if (confirm("Discard this unsaved room session?"))
+                    void room.refresh("discard");
+                }}
+              >
+                Discard unsaved session
+              </button>
+            </section>
+          )}
           <SettingsForm
             data={data}
             save={save}
@@ -310,6 +343,8 @@ export default function Planner({ viewer }: { viewer: Viewer }) {
       const result = await post<{ added: number }>("timer", {
         action,
         id: timer?.id,
+        semesterId: data.semesterId,
+        courseId: c === undefined ? undefined : data.courseIds?.[c],
         course: c,
         day: d,
       });
@@ -438,6 +473,7 @@ export default function Planner({ viewer }: { viewer: Viewer }) {
             room={room}
             social={social}
             courses={courses}
+            archived={data.archivedCourses || []}
             appearance={appearance.profile}
             solo={!!timer}
             plannerReady={state === "ready"}
@@ -538,6 +574,9 @@ export default function Planner({ viewer }: { viewer: Viewer }) {
               save={save}
               state={state}
               key={formVersion}
+              roomActive={!!room.mine}
+              goRoom={() => go("rooms")}
+              timerActive={!!timer}
             />
             <Account viewer={viewer} />
             <Privacy

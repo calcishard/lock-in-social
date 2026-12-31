@@ -21,7 +21,7 @@ function render(state) {
     : "Not connected";
   $("connect").hidden = paired;
   $("sync").hidden = !paired;
-  $("options").hidden = !paired;
+  $("options").hidden = false;
   $("disconnect").hidden = !paired;
   $("automatic").checked = !!state.automatic;
   $("follow").checked = state.follow !== false;
@@ -62,7 +62,7 @@ function render(state) {
       const enabled = document.createElement("input");
       enabled.type = "checkbox";
       enabled.checked = state.enabledSources?.[source] !== false;
-      enabled.disabled = !!state.running;
+      enabled.disabled = false;
       enabled.setAttribute("aria-label", "Enable " + source + " sync");
       enabled.onchange = () =>
         send({

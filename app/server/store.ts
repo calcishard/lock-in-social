@@ -9,8 +9,11 @@ import { valid } from "@/app/planner/validation";
 import { getAuthUser } from "@/app/server/auth";
 import { milestones } from "@/app/social/achievements";
 import { getDb } from "@/db";
-import { members, privateState, semester, tableSessions } from "@/db/schema";
-import { and, eq, notExists } from "drizzle-orm";
+import { members, privateState, semester } from "@/db/schema";
+import { and, eq } from "drizzle-orm";
+
+import { accountNamespace } from "@/app/server/account-namespace";
+import { batch, query } from "@/db/sql";
 
 export type Member = typeof members.$inferSelect;
 export function member(id: string) {
@@ -21,11 +24,13 @@ export function member(id: string) {
 // every write to the handle that opened it. Image GETs have no custom header.
 export async function identity(req: Request) {
   const id = (await getAuthUser())?.userId;
-  if (!id) return null;
+  if (!id || (await accountFrozen(id))) return null;
   const me = await member(id);
   const expected = req.headers.get("x-lock-account");
   if (
     !me ||
+    (req.headers.has("x-lock-namespace") &&
+      req.headers.get("x-lock-namespace") !== accountNamespace(id)) ||
     (expected === null ? req.method !== "GET" : expected !== me.handle)
   )
     return null;
@@ -34,7 +39,15 @@ export async function identity(req: Request) {
 
 export async function owner(req?: Request) {
   if (req) return (await identity(req))?.id ?? null;
-  return (await getAuthUser())?.userId ?? null;
+  const id = (await getAuthUser())?.userId;
+  return id && !(await accountFrozen(id)) ? id : null;
+}
+
+export async function accountFrozen(id: string) {
+  return !!(await query(
+    "SELECT owner FROM account_deletions WHERE owner=?",
+    id,
+  ).first());
 }
 
 export function json(value: unknown, status = 200) {
@@ -58,6 +71,23 @@ export async function keep(id: string, data: unknown) {
     .insert(privateState)
     .values({ id, value })
     .onConflictDoUpdate({ target: privateState.id, set: { value } });
+}
+
+export async function keepTerm(
+  id: string,
+  key: string,
+  data: unknown,
+  semesterId: string,
+) {
+  const result = await query(
+    "INSERT INTO private_state(id,value) SELECT ?,? WHERE EXISTS(SELECT 1 FROM semester WHERE owner=? AND json_extract(payload,'$.semesterId')=?) AND NOT EXISTS(SELECT 1 FROM account_deletions WHERE owner=?) ON CONFLICT(id) DO UPDATE SET value=excluded.value",
+    key + ":" + id,
+    JSON.stringify(data),
+    id,
+    semesterId,
+    id,
+  ).run();
+  return !!result.changes;
 }
 
 export async function readRevision(id: string) {
@@ -118,13 +148,52 @@ export async function write(
   previous: Snapshot,
   data: Data,
   table?: Data["tables"],
-  options?: { solo: Data["solo"]; handle?: string; newCourseIds?: boolean },
+  options?: {
+    solo: Data["solo"];
+    handle?: string;
+    newCourseIds?: boolean;
+    device?: { id: string; token: string };
+    finishSeat?: {
+      handle: string;
+      session: string;
+      seen: number;
+      courseId: string;
+    };
+  },
 ) {
   const { owner: id, revision } = previous;
   if (!valid(data)) throw Error("Please check the planner details.");
   data.tables = table ?? previous.data.tables;
   data.solo = options ? options.solo : previous.data.solo;
   const reset = options?.newCourseIds;
+  if (reset && previous.data.solo) return undefined;
+  if (
+    !reset &&
+    previous.data.courses.some((code, i) => code !== data.courses[i])
+  )
+    throw Error(
+      "Saved course codes cannot be changed. Archive the old course and add a new one.",
+    );
+  if (
+    !reset &&
+    (data.archivedCourses?.length || previous.data.archivedCourses?.length)
+  ) {
+    data.archivedCourses = [
+      ...new Set([
+        ...(previous.data.archivedCourses || []),
+        ...(data.archivedCourses || []),
+      ]),
+    ];
+    data.excluded = [
+      ...new Set([...(data.excluded || []), ...data.archivedCourses]),
+    ];
+    data.blockedCourses = [
+      ...new Set([
+        ...(data.blockedCourses || []),
+        ...data.archivedCourses.map((c) => data.courses[c]),
+      ]),
+    ];
+  }
   if (reset || !previous.data.semesterId) {
     const initialized = initializeContract({
       ...data,
@@ -169,32 +238,102 @@ export async function write(
   const payload = JSON.stringify({ ...data, rooms: undefined });
   if (new TextEncoder().encode(payload).length > 1900000)
     throw Error("Storage limit reached");
-  const db = getDb(),
-    values = { payload, revision: revision + 1 };
-  const changed =
+  // All guards, the backup, and any seat consumption share one write transaction.
+  const guards = ["NOT EXISTS(SELECT 1 FROM account_deletions WHERE owner=?)"];
+  const args: (string | number)[] = [id];
+  if (reset) {
+    guards.push(
+      "NOT EXISTS(SELECT 1 FROM table_sessions t JOIN members m ON m.handle=t.handle WHERE m.id=?)",
+    );
+    args.push(id);
+  }
+  if (options?.handle) {
+    guards.push("NOT EXISTS(SELECT 1 FROM table_sessions WHERE handle=?)");
+    args.push(options.handle);
+  }
+  if (options?.device) {
+    guards.push(
+      "EXISTS(SELECT 1 FROM companion_devices WHERE owner=? AND device=? AND token=? AND expires>? AND semester_id=?)",
+    );
+    args.push(
+      id,
+      options.device.id,
+      options.device.token,
+      Date.now(),
+      previous.data.semesterId || "",
+    );
+  }
+  const seat = options?.finishSeat;
+  if (seat) {
+    guards.push(
+      "EXISTS(SELECT 1 FROM table_sessions t JOIN members m ON m.handle=t.handle WHERE t.handle=? AND t.session=? AND t.seen=? AND t.semester_id=? AND t.course_id=? AND m.id=?)",
+    );
+    args.push(
+      seat.handle,
+      seat.session,
+      seat.seen,
+      previous.data.semesterId || "",
+      seat.courseId,
+      id,
+    );
+  }
+  const guard = guards.join(" AND ");
+  const commands: ReturnType<typeof query>[] = [];
+  if (reset && revision > 0) {
+    commands.push(
+      query(
+        `INSERT INTO private_state(id,value) SELECT ?,? WHERE EXISTS(SELECT 1 FROM semester WHERE owner=? AND revision=?) AND ${guard} ON CONFLICT(id) DO UPDATE SET value=excluded.value`,
+        "semester-backup:" + id,
+        JSON.stringify({ revision, data: previous.data }),
+        id,
+        revision,
+        ...args,
+      ),
+    );
+  }
+  const index = commands.length;
+  commands.push(
     revision === 0
-      ? await db
-          .insert(semester)
-          .values({ ...values, owner: id })
-          .onConflictDoNothing()
-          .returning({ revision: semester.revision })
-      : await db
-          .update(semester)
-          .set(values)
-          .where(
-            and(
-              eq(semester.owner, id),
-              eq(semester.revision, revision),
-              options?.handle
-                ? notExists(
-                    db
-                      .select({ handle: tableSessions.handle })
-                      .from(tableSessions)
-                      .where(eq(tableSessions.handle, options.handle)),
-                  )
-                : undefined,
-            ),
-          )
-          .returning({ revision: semester.revision });
-  return changed[0];
+      ? query(
+          `INSERT INTO semester(owner,payload,revision) SELECT ?,?,1 WHERE ${guard} ON CONFLICT(owner) DO NOTHING`,
+          id,
+          payload,
+          ...args,
+        )
+      : query(
+          `UPDATE semester SET payload=?,revision=? WHERE owner=? AND revision=? AND ${guard}`,
+          payload,
+          revision + 1,
+          id,
+          revision,
+          ...args,
+        ),
+  );
+  // changes() refers to the immediately preceding statement, so use a unique
+  // successful reset/finish payload for every dependent cleanup.
+  if (reset) {
+    commands.push(
+      query(
+        "DELETE FROM private_state WHERE id IN (?,?,?,?,?) AND EXISTS(SELECT 1 FROM semester WHERE owner=? AND revision=? AND payload=?)",
+        ...["feeds", "rooms", "health", "childsmath", "companion"].map(
+          (k) => k + ":" + id,
+        ),
+        id,
+        revision + 1,
+        payload,
+      ),
+    );
+  }
+  if (seat)
+    commands.push(
+      query(
+        "DELETE FROM table_sessions WHERE handle=? AND session=? AND changes()=1",
+        seat.handle,
+        seat.session,
+      ),
+    );
+  const result = await batch(commands);
+  return result[index].rowsAffected === 1
+    ? { revision: revision + 1 }
+    : undefined;
 }

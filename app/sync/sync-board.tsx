@@ -50,6 +50,7 @@ export function SyncBoard({
           <label key={c} className="checkline">
             <input
               type="checkbox"
+              disabled={data.archivedCourses?.includes(i)}
               checked={!data.excluded?.includes(i) && !excludedCourse(data, c)}
               onChange={() =>
                 save({
@@ -65,6 +66,7 @@ export function SyncBoard({
               }
             />
             {c}
+            {data.archivedCourses?.includes(i) ? " · Archived" : ""}
           </label>
         ))}
         {(data.blockedCourses || [])

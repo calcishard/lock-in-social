@@ -38,6 +38,7 @@ export function Schedule({
         const log = study(data, d, c);
         return { name, c, ...log, time: log.time || times[c] };
       })
+      .filter((s) => !data.archivedCourses?.includes(s.c))
       .sort((a, b) => a.time.localeCompare(b.time));
   }, [courses, data, d]);
   const mins = list.reduce((total, s) => total + Math.min(s.mins, goal), 0);
@@ -57,9 +58,9 @@ export function Schedule({
         )}
       </header>
       <div className="goal">
-        <Meter value={mins} max={goal * courses.length} />
+        <Meter value={mins} max={goal * list.length} />
         <span>
-          {mins ? duration(mins) : "0h"} / {duration(goal * courses.length)}
+          {mins ? duration(mins) : "0h"} / {duration(goal * list.length)}
         </span>
       </div>
       {list.map((s) => {

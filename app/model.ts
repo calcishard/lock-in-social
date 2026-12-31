@@ -96,6 +96,7 @@ export type Data = {
   sync?: string;
   budget?: number;
   excluded?: number[];
+  archivedCourses?: number[];
   trail?: import("@/app/sync/sync-history").RecordLine[];
   conflicts?: import("@/app/sync/sync-history").Conflict[];
   customTimes?: boolean;

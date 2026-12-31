@@ -1,4 +1,4 @@
-import { SignOutButton } from "@clerk/nextjs";
+import SignOut from "@/app/settings/sign-out";
 import { authConfigured } from "@/app/server/auth";
 export default function AccessDenied() {
   return (
@@ -8,11 +8,7 @@ export default function AccessDenied() {
         Lock In currently accepts accounts with a verified @mcmaster.ca primary
         email.
       </p>
-      {authConfigured() && (
-        <SignOutButton redirectUrl="/sign-in">
-          <button className="primary">Sign out</button>
-        </SignOutButton>
-      )}
+      {authConfigured() && <SignOut className="primary" />}
     </main>
   );
 }

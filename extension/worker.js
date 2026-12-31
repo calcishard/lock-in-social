@@ -33,11 +33,14 @@ const ALARM = "lock-in-companion";
 let running = false;
 let generation = 0;
 let activeManual = false;
+let authorizeNavigation;
+const ownedTabs = new Set();
 const get = async () =>
   await chrome.storage.local.get([
     "handle",
     "device",
     "automatic",
+    "automaticConsent",
     "follow",
     "results",
     "last",
@@ -55,6 +58,63 @@ const get = async () =>
     "temporaryPortalTabs",
   ]);
 const set = async (values) => chrome.storage.local.set(values);
+const optedIn = (s) => s.automatic === true && s.automaticConsent === true;
+const revoked = (res) =>
+  res?.status === 403 && res.payload?.code === "PAIRING_REVOKED";
+async function clearPairing(message, expected) {
+  const live = await get();
+  if (
+    expected &&
+    (live.device !== expected.device || live.handle !== expected.handle)
+  )
+    return;
+  generation++;
+  await chrome.alarms.clear(ALARM);
+  await recoverTemporary();
+  await chrome.storage.local.remove([
+    "handle",
+    "device",
+    "results",
+    "last",
+    "remembered",
+    "theme",
+    "scope",
+    "pendingBatches",
+    "scanOffsets",
+    "configVersion",
+    "enabledSources",
+    "lastAttempt",
+    "nextRetry",
+    "temporaryPortalTabs",
+    "activeSource",
+    "automaticConsent",
+  ]);
+  await set({ automatic: false, message });
+  await setToolbarTheme("Sakura");
+}
+async function checkedPairing(tab, saved, authorize = false) {
+  const response = await bridge(
+    tab,
+    "get",
+    { device: saved.device, authorize },
+    saved.handle,
+  ).catch(() => ({ ok: false, status: 0 }));
+  if (revoked(response)) {
+    await clearPairing(
+      "Pairing revoked in Lock In. Connect again to resume.",
+      saved,
+    );
+    throw Error("Pairing revoked in Lock In. Connect again to resume.");
+  }
+  if (!response.ok || response.payload?.handle !== saved.handle)
+    throw Error(
+      response.status === 401
+        ? "Sign into the paired Lock In account. Portal checks paused."
+        : "Lock In unavailable. Pairing retained; retry when connected.",
+    );
+  return response.payload;
+}
+
 // Chrome alarms may disappear after a restart or extension update. Preserve
 // an existing timer rather than postponing its next check every time we pair.
 async function ensureAlarm(automatic) {
@@ -115,6 +175,10 @@ async function siteTab(mode) {
   const existing = tabs.find((t) => t.id && origin(t.url) === SITE);
   if (existing) return { tab: existing, temporary: false };
   const tab = await chrome.tabs.create({ url: SITE, active: mode === "pair" });
+  if (mode !== "pair") {
+    ownedTabs.add(tab.id);
+    await trackTemp(tab.id, SITE);
+  }
   return {
     tab: await tabComplete(tab.id),
     temporary: mode !== "pair",
@@ -145,23 +209,27 @@ async function refreshTheme(tab, paired) {
     tab = tabs.find((t) => t.id && origin(t.url) === SITE);
   }
   if (!tab) return; // Keep the last known theme when the Site is closed.
+  let info;
+  if (!running) {
+    try {
+      info = { ok: true, payload: await checkedPairing(tab, saved) };
+      if (optedIn(await get())) await ensureAlarm(true);
+    } catch {
+      return;
+    }
+  }
   const result = await bridge(tab, "appearance", null, saved.handle).catch(
     () => null,
   );
-  if (!result?.ok || !validTheme(result.payload?.theme)) return;
   const current = await get();
   if (current.handle !== saved.handle || current.device !== saved.device)
     return;
-  if (current.theme !== result.payload.theme)
-    await set({ theme: result.payload.theme });
-  await setToolbarTheme(result.payload.theme);
+  if (result?.ok && validTheme(result.payload?.theme)) {
+    if (current.theme !== result.payload.theme)
+      await set({ theme: result.payload.theme });
+    await setToolbarTheme(result.payload.theme);
+  }
   if (!running) {
-    const info = await bridge(
-      tab,
-      "get",
-      { device: saved.device },
-      saved.handle,
-    ).catch(() => null);
     if (
       info?.ok &&
       info.payload?.handle === saved.handle &&
@@ -205,11 +273,11 @@ async function pair() {
   await set({
     handle: info.payload.handle,
     device,
-    automatic: state.automatic ?? true,
+    automatic: optedIn(state),
     message:
       "Connected. Open your university portal pages and select Sync now.",
   });
-  await ensureAlarm(state.automatic ?? true);
+  await ensureAlarm(optedIn(state));
   await refreshTheme(tab).catch(() => {});
   return await get();
 }
@@ -309,22 +377,38 @@ function trackTemp(id, url) {
   return operation;
 }
 async function openTemporary(url) {
+  const authorize = authorizeNavigation;
+  await authorize?.();
   const tab = await chrome.tabs.create({ url, active: false });
+  ownedTabs.add(tab.id);
   await trackTemp(tab.id, url);
+  // Revocation can arrive while Chrome is creating a tab.
+  try {
+    await authorize?.();
+  } catch (e) {
+    await closeTemporary(tab.id);
+    throw e;
+  }
   return tab;
 }
 async function closeTemporary(id) {
-  await chrome.tabs.remove(id).catch(() => {});
+  const tab = await chrome.tabs.get(id).catch(() => null);
+  const saved = (await get()).temporaryPortalTabs?.[id];
+  if (
+    tab &&
+    tab.active === false &&
+    (ownedTabs.has(id) || (saved && tab.url === saved))
+  )
+    await chrome.tabs.remove(id).catch(() => {});
+  ownedTabs.delete(id);
   await trackTemp(id, "");
 }
 async function recoverTemporary() {
   const state = await get();
   for (const [id, url] of Object.entries(state.temporaryPortalTabs || {})) {
-    const tab = await chrome.tabs.get(Number(id)).catch(() => null);
-    // If Chrome reused the id or the tab has been adopted, leave it alone.
-    if (tab && tab.active === false && tab.url === url && sourceFor(url))
-      await chrome.tabs.remove(Number(id)).catch(() => {});
-    await trackTemp(id, "");
+    if (sourceFor(url) || origin(url) === SITE)
+      await closeTemporary(Number(id));
+    else await trackTemp(id, "");
   }
 }
 async function revisit(urls, source, seen, deadline, cancelled) {
@@ -524,6 +608,12 @@ async function followChildsMath(pages, cfg, deadline, cancelled) {
         followed.add(link.href);
         // Preserve tab context (the original code opened a new tab here).
         // The URL is an observed portal link, not an inferred endpoint.
+        await authorizeNavigation?.();
+        if (
+          (await chrome.tabs.get(created.id).catch(() => null))?.active !==
+          false
+        )
+          break;
         await trackTemp(created.id, link.href);
         await chrome.tabs.update(created.id, { url: link.href });
         visits++;
@@ -836,24 +926,49 @@ async function sync(manual) {
     await recoverTemporary();
     let saved = await get();
     if (!saved.handle || !saved.device) throw Error("Connect Lock In first.");
-    if (!manual && !saved.automatic) return saved;
+    if (!manual && !optedIn(saved)) return saved;
     const now = Date.now();
     await set({
       message: "Checking selected portal pages…",
     });
     connection = await siteTab("sync");
-    const info = await bridge(
-      connection.tab,
-      "get",
-      { device: saved.device },
-      saved.handle,
-    ).catch(() => ({ ok: false }));
-    if (!info.ok || info.payload?.handle !== saved.handle)
+    const cfg = await checkedPairing(connection.tab, saved);
+    if (cancelled()) return await get();
+    if (!cfg.scanToken)
       throw Error(
-        "Open Lock In and sign into the paired account. No records sent.",
+        "Update Lock In Companion and website for scan authorization.",
       );
     await refreshTheme(connection.tab, saved).catch(() => {});
-    const cfg = info.payload;
+    // Validate before visiting a portal, not merely before submitting its report.
+    let authorizationFailure;
+    authorizeNavigation = async () => {
+      if (authorizationFailure) throw authorizationFailure;
+      const live = await get();
+      if (
+        cancelled() ||
+        live.handle !== saved.handle ||
+        live.device !== saved.device ||
+        (!manual && !optedIn(live))
+      )
+        throw Error("Sync cancelled");
+      let checked;
+      try {
+        checked = await checkedPairing(connection.tab, saved, true);
+      } catch (e) {
+        authorizationFailure = e;
+        throw e;
+      }
+      if (cancelled()) throw Error("Sync cancelled");
+      if (checked.semesterId !== cfg.semesterId) {
+        authorizationFailure = Error("semester changed");
+        throw authorizationFailure;
+      }
+      if (checked.syncConfigVersion !== cfg.syncConfigVersion) {
+        authorizationFailure = Error("sync configuration changed");
+        throw authorizationFailure;
+      }
+      cfg.scanToken = checked.scanToken;
+    };
     if ((!cfg.courses?.length && !cfg.discover) || !cfg.start || !cfg.finish)
       throw Error("Configure your semester in Lock In.");
     if (cfg.protocol !== 2 || !cfg.semesterId)
@@ -893,7 +1008,7 @@ async function sync(manual) {
     async function upload(source, batches) {
       let receipt;
       for (let i = 0; i < batches.length; i++) {
-        if (cancelled()) throw Error("Sync cancelled");
+        await authorizeNavigation();
         const batch = batches[i];
         const current = await get();
         await set({
@@ -905,9 +1020,22 @@ async function sync(manual) {
         const res = await bridge(
           connection.tab,
           "sync",
-          { device: saved.device, protocol: 2, batch },
+          {
+            device: saved.device,
+            protocol: 2,
+            batch,
+            scanToken: cfg.scanToken,
+          },
           saved.handle,
         );
+        if (revoked(res)) {
+          await clearPairing(
+            "Pairing revoked in Lock In. Connect again to resume.",
+            saved,
+          );
+          throw Error("Pairing revoked");
+        }
+        if (cancelled()) throw Error("Sync cancelled");
         if (!res.ok) {
           if (
             res.status === 409 &&
@@ -934,6 +1062,8 @@ async function sync(manual) {
           receipt.final !== batch.final
         )
           throw Error("Batch acknowledgement missing; will retry.");
+        if (receipt.ackVersion !== undefined)
+          cfg.syncConfigVersion = receipt.ackVersion;
         const live = await get();
         await set({
           pendingBatches: {
@@ -945,14 +1075,8 @@ async function sync(manual) {
       return receipt;
     }
     async function refreshConfig(receipt) {
-      const updated = await bridge(
-        connection.tab,
-        "get",
-        { device: saved.device },
-        saved.handle,
-      );
-      if (!updated?.ok || updated.payload?.handle !== saved.handle)
-        throw Error("Could not refresh sync scope.");
+      const updated = { payload: await checkedPairing(connection.tab, saved) };
+      if (cancelled()) throw Error("Sync cancelled");
       if (updated.payload.semesterId !== cfg.semesterId)
         throw Error("semester changed");
       if (
@@ -979,6 +1103,7 @@ async function sync(manual) {
         lastAttempt: { ...(await get()).lastAttempt, [source]: now },
       });
       try {
+        await authorizeNavigation();
         const pending = (await get()).pendingBatches?.[source];
         if (pending?.length) {
           const receipt = await upload(source, pending);
@@ -1296,6 +1421,16 @@ async function sync(manual) {
       } catch (e) {
         if (cancelled()) return await get();
         const current = await get();
+        // Authorization failure is not a portal failure; do not visit the next source.
+        if (
+          e instanceof Error &&
+          /Lock In unavailable|paired Lock In account|Pairing revoked/.test(
+            e.message,
+          )
+        ) {
+          await set({ message: e.message });
+          return await get();
+        }
         errors.push(source);
         if (
           e instanceof Error &&
@@ -1337,11 +1472,12 @@ async function sync(manual) {
     });
     return await get();
   } finally {
+    authorizeNavigation = undefined;
     if (connection?.temporary && connection.id)
-      await chrome.tabs.remove(connection.id).catch(() => {});
+      await closeTemporary(connection.id);
     running = false;
     activeManual = false;
-    await set({ activeSource: "" });
+    if (!cancelled()) await set({ activeSource: "" });
   }
 }
 async function disconnect() {
@@ -1356,25 +1492,10 @@ async function disconnect() {
       { device: saved.device },
       saved.handle,
     ).catch(() => {});
-  await chrome.alarms.clear(ALARM);
-  await chrome.storage.local.remove([
-    "handle",
-    "device",
-    "results",
-    "last",
-    "automatic",
-    "remembered",
-    "theme",
-    "scope",
-    "pendingBatches",
-    "scanOffsets",
-    "configVersion",
-  ]);
-  await setToolbarTheme("Sakura");
-  await set({
-    message:
-      "Disconnected locally. You can revoke any remaining pairing under Import & sync in Lock In.",
-  });
+  await clearPairing(
+    "Disconnected locally. You can revoke any remaining pairing under Import & sync in Lock In.",
+    saved,
+  );
   return await get();
 }
 chrome.runtime.onMessage.addListener((msg, sender, reply) => {
@@ -1396,7 +1517,7 @@ chrome.runtime.onMessage.addListener((msg, sender, reply) => {
           });
           return { ...(await get()), running };
         }
-        return { ...state, running };
+        return { ...state, automatic: optedIn(state), running };
       }
       case "theme":
         await refreshTheme().catch(() => {});
@@ -1421,12 +1542,25 @@ chrome.runtime.onMessage.addListener((msg, sender, reply) => {
       case "settings": {
         const automatic = msg.automatic === true,
           follow = msg.follow === true;
-        if (!automatic && running && !activeManual) {
+        const before = await get();
+        const changedScope =
+          (msg.enabledSources &&
+            sources.some(
+              (s) =>
+                (msg.enabledSources[s] !== false) !==
+                (before.enabledSources?.[s] !== false),
+            )) ||
+          follow !== (before.follow !== false);
+        if (running && (changedScope || (!automatic && !activeManual))) {
           generation++;
-          await set({ message: "Automatic sync paused." });
+          await set({
+            message: "Sync settings changed. Start a new check to continue.",
+            activeSource: "",
+          });
         }
         await set({
           automatic,
+          automaticConsent: automatic,
           follow,
           ...(msg.enabledSources
             ? {
@@ -1436,7 +1570,7 @@ chrome.runtime.onMessage.addListener((msg, sender, reply) => {
               }
             : {}),
         });
-        await ensureAlarm(automatic);
+        await ensureAlarm(automatic && !!before.device && !!before.handle);
         return get();
       }
       default:
@@ -1463,7 +1597,24 @@ function restoreAlarm() {
   void get()
     .then(async (s) => {
       await setToolbarTheme(s.handle ? themeName(s.theme) : "Sakura");
-      await ensureAlarm(!!(s.handle && s.device && s.automatic));
+      await recoverTemporary();
+      await ensureAlarm(false);
+      if (s.handle && s.device && optedIn(s)) {
+        const connection = await siteTab("sync");
+        try {
+          await checkedPairing(connection.tab, s);
+          const live = await get();
+          await ensureAlarm(live.device === s.device && optedIn(live));
+        } finally {
+          if (connection.temporary && connection.id)
+            await closeTemporary(connection.id);
+        }
+      } else if (s.automatic && !s.automaticConsent) {
+        await set({
+          automatic: false,
+          message: "Choose Automatic sync to allow background portal visits.",
+        });
+      }
     })
     .catch((e) =>
       set({

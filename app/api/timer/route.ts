@@ -17,6 +17,8 @@ export async function POST(req: Request) {
     action?: string;
     id?: string;
     course?: number;
+    semesterId?: string;
+    courseId?: string;
     day?: string;
   } | null;
   if (!body) return json(null, 400);
@@ -41,6 +43,10 @@ export async function POST(req: Request) {
         typeof c !== "number" ||
         !Number.isInteger(c) ||
         !data.courses[c] ||
+        data.excluded?.includes(c) ||
+        body.semesterId !== data.semesterId ||
+        !body.courseId ||
+        body.courseId !== data.courseIds?.[c] ||
         typeof body.day !== "string" ||
         !/^\d{4}-\d{2}-\d{2}$/.test(body.day) ||
         !Number.isFinite(Date.parse(body.day)) ||

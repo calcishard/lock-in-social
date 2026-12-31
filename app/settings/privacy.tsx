@@ -1,4 +1,11 @@
-import { api, deviceKey, localPins, post } from "@/app/client";
+import {
+  api,
+  accountPushStatus,
+  clearBrowserPush,
+  deviceKey,
+  localPins,
+  post,
+} from "@/app/client";
 import { type Data } from "@/app/model";
 import { locKey } from "@/app/planner/location";
 import { Bell } from "lucide-react";
@@ -19,12 +26,27 @@ export function Privacy({
   const [message, set] = useState(""),
     [enabled, on] = useState(false);
   useEffect(() => {
-    if ("serviceWorker" in navigator)
-      navigator.serviceWorker
-        .getRegistration()
-        .then((r) => r?.pushManager?.getSubscription())
-        .then((s) => on(!!s))
-        .catch(() => {});
+    let live = true;
+    async function refresh() {
+      try {
+        const reg = await navigator.serviceWorker?.getRegistration();
+        const sub = await reg?.pushManager?.getSubscription();
+        const active = !!sub && (await accountPushStatus(sub));
+        if (live) on(active);
+      } catch {
+        if (live) on(false);
+      }
+    }
+    void refresh();
+    window.addEventListener("focus", refresh);
+    const interval = setInterval(() => {
+      if (!document.hidden) void refresh();
+    }, 15000);
+    return () => {
+      live = false;
+      clearInterval(interval);
+      window.removeEventListener("focus", refresh);
+    };
   }, []);
   async function notifications() {
     try {
@@ -42,16 +64,22 @@ export function Privacy({
         throw Error("Allow notifications in browser settings.");
       const reg = await navigator.serviceWorker.register("/sw.js");
       await navigator.serviceWorker.ready;
-      const key = ((await (await api("/api/push")).json()) as { key: string })
-        .key;
-      const sub =
-        (await reg.pushManager.getSubscription()) ||
-        (await reg.pushManager.subscribe({
-          userVisibleOnly: true,
-          applicationServerKey: key,
-        }));
-      await post("push", { sub, remove: enabled });
-      if (enabled) await sub.unsubscribe();
+      if (enabled) await clearBrowserPush(true);
+      else {
+        const existing = await reg.pushManager.getSubscription();
+        if (existing && !(await accountPushStatus(existing)))
+          await existing.unsubscribe();
+        const res = await api("/api/push");
+        if (!res.ok) throw Error("Could not register this device.");
+        const { key } = await res.json();
+        const sub =
+          (await reg.pushManager.getSubscription()) ||
+          (await reg.pushManager.subscribe({
+            userVisibleOnly: true,
+            applicationServerKey: key,
+          }));
+        await post("push", { sub, remove: false });
+      }
       on(!enabled);
       set(enabled ? "Notifications off." : "Medal notifications enabled.");
     } catch (e) {

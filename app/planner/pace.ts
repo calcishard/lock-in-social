@@ -6,7 +6,14 @@ import { isExam, isWork, study, type Data, type Item } from "@/app/model";
 export type Portion = { item: Item; minutes: number };
 export function forecast(data: Data, today: string) {
   const start = today > data.start ? today : data.start;
-  const cap = data.budget || Math.min(240, data.goal * data.courses.length);
+  const cap =
+    data.budget ||
+    Math.min(
+      240,
+      data.goal *
+        data.courses.filter((_, c) => !data.archivedCourses?.includes(c))
+          .length,
+    );
   const dates = Array.from(
     { length: Math.max(0, Math.min(367, 1 + days(start, data.finish))) },
     (_, i) => {
@@ -27,6 +34,7 @@ export function forecast(data: Data, today: string) {
   const work = data.items
     .filter(
       (i) =>
+        !data.archivedCourses?.includes(i.c) &&
         isWork(i.type) &&
         i.date &&
         i.status !== "Completed" &&

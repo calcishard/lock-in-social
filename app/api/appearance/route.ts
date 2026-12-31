@@ -6,10 +6,13 @@ import {
 } from "@/app/profile/appearance";
 import { visibleMember } from "@/app/server/circle";
 import { identity, json, owner, secret } from "@/app/server/store";
+import { query } from "@/db/sql";
 import { getDb } from "@/db";
 import { privateState } from "@/db/schema";
 import { photoStorage } from "@/app/server/photo-storage";
 import { and, eq } from "drizzle-orm";
+
+export const maxDuration = 60;
 
 const path = (user: string, uuid: string) =>
   "profile/" + encodeURIComponent(user) + "/" + uuid;
@@ -103,33 +106,53 @@ export async function POST(req: Request) {
   const bucket = photoStorage();
   if ((uploads.length || replaced.length) && !bucket) return json(null, 503);
   const staged = uploads.map((u) => u.key);
+  const operation = uploads.length ? crypto.randomUUID() : "";
+  if (operation) {
+    const lease = await query(
+      "INSERT INTO photo_writes(owner,operation,expires) SELECT ?,?,? WHERE NOT EXISTS(SELECT 1 FROM account_deletions WHERE owner=?)",
+      user,
+      operation,
+      Date.now() + 120_000,
+      user,
+    ).run();
+    if (!lease.changes)
+      return json({ message: "Account deletion pending." }, 409);
+  }
   try {
     for (const upload of uploads) await bucket!.put(upload.key, upload.bytes);
+    // Switch both images together. A concurrent save must never delete the winning photos.
+    const db = getDb(),
+      value = JSON.stringify(next);
+    const changed =
+      prev.revision === 0
+        ? await db
+            .insert(privateState)
+            .values({ id, value })
+            .onConflictDoNothing()
+            .returning()
+        : await db
+            .update(privateState)
+            .set({ value })
+            .where(
+              and(
+                eq(privateState.id, id),
+                eq(privateState.value, JSON.stringify(prev)),
+              ),
+            )
+            .returning();
+    const discard = changed.length ? replaced : staged;
+    if (discard.length) await bucket?.delete(discard).catch(() => {});
+    return changed.length ? json(next) : json(await secret(id), 409);
   } catch {
+    // If deletion froze the account after the upload began, never publish the staged file.
     await bucket?.delete(staged).catch(() => {});
     return json(null, 503);
+  } finally {
+    if (operation)
+      await query(
+        "DELETE FROM photo_writes WHERE owner=? AND operation=?",
+        user,
+        operation,
+      ).run();
   }
-  // Switch both images together. A concurrent save must never delete the winning photos.
-  const db = getDb(),
-    value = JSON.stringify(next);
-  const changed =
-    prev.revision === 0
-      ? await db
-          .insert(privateState)
-          .values({ id, value })
-          .onConflictDoNothing()
-          .returning()
-      : await db
-          .update(privateState)
-          .set({ value })
-          .where(
-            and(
-              eq(privateState.id, id),
-              eq(privateState.value, JSON.stringify(prev)),
-            ),
-          )
-          .returning();
-  const discard = changed.length ? replaced : staged;
-  if (discard.length) await bucket?.delete(discard).catch(() => {});
-  return changed.length ? json(next) : json(await secret(id), 409);
 }

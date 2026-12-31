@@ -9,6 +9,7 @@ export type Chair = {
 export type RoomInfo = { id: string; title: string };
 export type MyChair = Chair & {
   session: string;
+  unbound?: boolean;
   course: number;
   room: string;
   day: string;

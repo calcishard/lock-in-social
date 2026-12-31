@@ -75,6 +75,9 @@ export const tableSessions = sqliteTable(
     session: text("session").notNull(),
     room: text("room").notNull(),
     course: integer("course").notNull(),
+    // Nullable only for legacy seats; recover them by explicit discard.
+    semesterId: text("semester_id"),
+    courseId: text("course_id"),
     day: text("day").notNull(),
     started: integer("started").notNull(),
     elapsed: integer("elapsed").notNull(),
@@ -83,4 +86,46 @@ export const tableSessions = sqliteTable(
     shared: integer("shared").notNull().default(0),
   },
   (t) => [index("room_sessions").on(t.room, t.seen)],
+);
+
+export const companionDevices = sqliteTable(
+  "companion_devices",
+  {
+    owner: text("owner").notNull(),
+    device: text("device").notNull(),
+    paired: integer("paired").notNull(),
+    token: text("token"),
+    expires: integer("expires"),
+    semesterId: text("semester_id"),
+  },
+  (t) => [primaryKey({ columns: [t.owner, t.device] })],
+);
+
+export const accountDeletions = sqliteTable("account_deletions", {
+  owner: text("owner").primaryKey(),
+  handle: text("handle").notNull(),
+  phase: text("phase").notNull(),
+  photos: integer("photos").notNull(),
+  requested: integer("requested").notNull(),
+});
+
+export const pushRegistrations = sqliteTable(
+  "push_registrations",
+  {
+    endpoint: text("endpoint").primaryKey(),
+    owner: text("owner").notNull(),
+    subscription: text("subscription").notNull(),
+  },
+  (t) => [index("push_owner").on(t.owner)],
+);
+
+// A deletion may freeze the account while a private photo write is in flight.
+export const photoWrites = sqliteTable(
+  "photo_writes",
+  {
+    owner: text("owner").notNull(),
+    operation: text("operation").notNull(),
+    expires: integer("expires").notNull(),
+  },
+  (t) => [primaryKey({ columns: [t.owner, t.operation] })],
 );

@@ -68,6 +68,9 @@ export function valid(data: Data) {
         (!Number.isInteger(data.budget) ||
           data.budget < 5 ||
           data.budget > 720)) ||
+      (data.archivedCourses !== undefined &&
+        (!Array.isArray(data.archivedCourses) ||
+          !data.archivedCourses.every(course))) ||
       (data.excluded !== undefined &&
         (!Array.isArray(data.excluded) || !data.excluded.every(course))) ||
       (data.conflicts !== undefined &&

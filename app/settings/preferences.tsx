@@ -1,4 +1,4 @@
-import { deviceKey } from "@/app/client";
+import { deviceKey, clearBrowserPush, clearLocalAccount } from "@/app/client";
 import { control, useInfo } from "@/app/settings/use-info";
 import { Policies } from "@/app/settings/welcome";
 import type { Navigate } from "@/app/shell/navigation";
@@ -63,8 +63,8 @@ export function Centre({
       const data = await control(undefined, "?export=1");
       const device: Record<string, string | null> = {};
       for (const k of Object.keys(localStorage))
-        if (k.startsWith(handle + ":"))
-          device[k.slice(handle.length + 1)] = localStorage.getItem(k);
+        if (k.startsWith(deviceKey("")))
+          device[k.slice(deviceKey("").length)] = localStorage.getItem(k);
       const a = document.createElement("a");
       a.href = URL.createObjectURL(
         new Blob([JSON.stringify({ ...data, device }, null, 2)], {
@@ -198,13 +198,7 @@ export function Centre({
                         "All notification devices disconnected.",
                       )
                     ) {
-                      try {
-                        await (
-                          await (
-                            await navigator.serviceWorker.getRegistration()
-                          )?.pushManager.getSubscription()
-                        )?.unsubscribe();
-                      } catch {}
+                      await clearBrowserPush();
                       location.reload();
                     }
                   }}
@@ -329,23 +323,18 @@ export function Centre({
                   )
                 )
                   return;
-                if (
-                  await update(
-                    { action: "delete", confirm: phrase },
-                    "Account deleted.",
-                  )
-                ) {
-                  try {
-                    for (const k of Object.keys(localStorage))
-                      if (k.startsWith(handle + ":"))
-                        localStorage.removeItem(k);
-                    await (
-                      await (
-                        await navigator.serviceWorker.getRegistration()
-                      )?.pushManager.getSubscription()
-                    )?.unsubscribe();
-                  } catch {}
-                  location.replace("/");
+                try {
+                  const result = await control({
+                    action: "delete",
+                    confirm: phrase,
+                  });
+                  if (result.deleted || result.pending) {
+                    clearLocalAccount();
+                    await clearBrowserPush();
+                    location.replace("/");
+                  }
+                } catch (e) {
+                  say((e as Error).message);
                 }
               }}
             >

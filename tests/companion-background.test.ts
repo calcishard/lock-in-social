@@ -326,7 +326,12 @@ test("paired browser automatically checks new portal work with all tabs closed",
     },
     tabs: {
       query: async () =>
-        [...tabs].map(([id, url]) => ({ id, url, status: "complete" })),
+        [...tabs].map(([id, url]) => ({
+          id,
+          url,
+          status: "complete",
+          active: false,
+        })),
       create: async ({ url }: { url: string }) => {
         tabs.set(++nextTab, url);
         return { id: nextTab };
@@ -335,6 +340,7 @@ test("paired browser automatically checks new portal work with all tabs closed",
         id,
         url: tabs.get(id),
         status: "complete",
+        active: false,
       }),
       update: async (id: number, { url }: { url: string }) => {
         tabs.set(id, url);
@@ -374,6 +380,7 @@ test("paired browser automatically checks new portal work with all tabs closed",
                   payload: {
                     handle: "synthetic",
                     protocol: 2,
+                    scanToken: "fixture-token",
                     semesterId: read().semesterId,
                     syncConfigVersion: read().syncConfigVersion,
                     courses: read().courses,
@@ -459,9 +466,11 @@ test("paired browser automatically checks new portal work with all tabs closed",
     assert.equal((await message("pair")).ok, true);
     assert.equal(
       scheduled,
-      true,
-      "Pairing with default automatic checks must register an alarm",
+      false,
+      "Pairing does not consent to background visits",
     );
+    await message("settings", { automatic: true, follow: true });
+    assert.equal(scheduled, true);
     assert.equal(alarmPeriod, 30);
     assert.equal(storage.theme, "Ocean");
     assert.match(toolbarIcon, /Ocean\/icon-32.png$/);

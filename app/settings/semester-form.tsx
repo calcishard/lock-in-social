@@ -1,5 +1,5 @@
-import { SignOutButton } from "@clerk/nextjs";
-import { post } from "@/app/client";
+import SignOut from "@/app/settings/sign-out";
+import { deviceKey, post } from "@/app/client";
 import { add, days, todayISO } from "@/app/dates";
 import { type Data } from "@/app/model";
 import type { SaveState } from "@/app/planner/use-planner";
@@ -14,17 +14,26 @@ export function SettingsForm({
   save,
   state,
   initialSetup = false,
+  roomActive = false,
+  timerActive = false,
+  goRoom,
 }: {
   data: Data;
   save: (v: Data) => void;
   state: SaveState;
   initialSetup?: boolean;
+  roomActive?: boolean;
+  timerActive?: boolean;
+  goRoom?: () => void;
 }) {
   const first = initialSetup;
   const saving = state === "saving";
   const [submitted, setSubmitted] = useState(false);
   const [rows, change] = useState(() =>
     first ? [] : data.courses.map((code, i) => ({ code, name: data.names[i] })),
+  );
+  const [archived, setArchived] = useState<number[]>(
+    data.archivedCourses || [],
   );
   const [msg, note] = useState("");
   const [automatic, setAutomatic] = useState(data.autoCourses ?? first);
@@ -124,6 +133,14 @@ export function SettingsForm({
           save({
             ...data,
             courses,
+            archivedCourses: archived,
+            excluded: [...new Set([...(data.excluded || []), ...archived])],
+            blockedCourses: [
+              ...new Set([
+                ...(data.blockedCourses || []),
+                ...archived.map((i) => courses[i]).filter(Boolean),
+              ]),
+            ],
             autoCourses: automatic,
             names,
             term: val("term"),
@@ -298,6 +315,7 @@ export function SettingsForm({
                 aria-label={"Course " + (j + 1)}
                 required
                 value={r.code}
+                readOnly={!first && j < data.courses.length}
                 maxLength={40}
                 onChange={(e) =>
                   change(
@@ -320,6 +338,38 @@ export function SettingsForm({
                   )
                 }
               />
+              {!first && j < data.courses.length && (
+                <button
+                  type="button"
+                  className="ghost"
+                  disabled={archived.includes(j)}
+                  onClick={() => {
+                    const items = data.items.filter((i) => i.c === j).length;
+                    const attended = data.items.filter(
+                      (i) => i.c === j && i.status === "Attended",
+                    ).length;
+                    const minutes = Object.entries(data.logs)
+                      .filter(([key]) => Number(key.slice(11)) === j)
+                      .reduce((sum, [, log]) => sum + log.mins, 0);
+                    if (
+                      confirm(
+                        "Archive " +
+                          r.code +
+                          "? " +
+                          items +
+                          " records, " +
+                          (minutes / 60).toFixed(1) +
+                          " study hours and " +
+                          attended +
+                          " attended classes stay with this course. New imports and daily study goals stop. Add a separate row for the replacement.",
+                      )
+                    )
+                      setArchived((old) => [...old, j]);
+                  }}
+                >
+                  {archived.includes(j) ? "Archived" : "Archive"}
+                </button>
+              )}
               {j >= data.courses.length && (
                 <button
                   type="button"
@@ -344,8 +394,9 @@ export function SettingsForm({
           )}
           {!first && (
             <small>
-              Renaming keeps the work and history in that row. Add a new row for
-              a different subject.
+              Course titles can change. Archive a saved course and add a new row
+              for a different subject; past work and study history stay with the
+              original.
             </small>
           )}
           <details>
@@ -372,7 +423,7 @@ export function SettingsForm({
             <button
               type="button"
               className="ghost dangerLink"
-              disabled={resetting}
+              disabled={resetting || roomActive || timerActive}
               onClick={async (e) => {
                 const form = e.currentTarget.form;
                 if (
@@ -395,6 +446,9 @@ export function SettingsForm({
                     start,
                     finish: end,
                   });
+                  try {
+                    localStorage.removeItem(deviceKey("pins"));
+                  } catch {}
                   location.reload();
                 } catch (err) {
                   note(
@@ -410,6 +464,15 @@ export function SettingsForm({
             </button>
           )}
         </fieldset>
+        {roomActive && (
+          <p>
+            Finish or discard your table session before resetting.{" "}
+            <button type="button" className="text" onClick={goRoom}>
+              Return to table
+            </button>
+          </p>
+        )}
+        {timerActive && <p>Finish your solo timer before resetting.</p>}
         {msg && <p role="status">{msg}</p>}
         {submitted && state === "ready" && (
           <p role="status">Planner updated.</p>
@@ -424,9 +487,7 @@ export function Account({ viewer }: { viewer: Viewer }) {
     <section className="card">
       <header>
         <h2>@{viewer.handle}</h2>
-        <SignOutButton redirectUrl="/sign-in">
-          <button className="text">Sign out</button>
-        </SignOutButton>
+        <SignOut />
       </header>
     </section>
   );

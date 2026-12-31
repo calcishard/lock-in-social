@@ -36,6 +36,7 @@ export async function control(body?: object, path = "") {
   const data = (await r.json()) as Info & {
     message?: string;
     deleted?: boolean;
+    pending?: boolean;
   };
   if (!r.ok)
     throw Error(data?.message || "Couldn’t complete that action. Try again.");

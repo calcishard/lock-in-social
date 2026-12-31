@@ -64,6 +64,7 @@ export function StudyRoom({
   room,
   social,
   courses,
+  archived = [],
   appearance,
   solo,
   plannerReady,
@@ -72,12 +73,15 @@ export function StudyRoom({
   room: Controller;
   social: ReturnType<typeof useFriends>;
   courses: string[];
+  archived?: number[];
   appearance: Appearance;
   solo: boolean;
   plannerReady: boolean;
   groups: () => void;
 }) {
-  const [course, pick] = useState(0),
+  const [course, pick] = useState(() =>
+      courses.findIndex((_, i) => !archived.includes(i)),
+    ),
     [wide, expand] = useState(false);
   const now = useClock(room),
     s = room.state,
@@ -195,7 +199,13 @@ export function StudyRoom({
             <button
               className={"emptySeat " + slots[0]}
               aria-label="Take a seat and start studying"
-              disabled={room.busy || solo || !plannerReady}
+              disabled={
+                room.busy ||
+                solo ||
+                !plannerReady ||
+                course < 0 ||
+                archived.includes(course)
+              }
               onClick={() => room.refresh("join", course)}
             >
               <Armchair size={25} />
@@ -216,7 +226,9 @@ export function StudyRoom({
         {m ? (
           <>
             <div className="myCourse">
-              <strong>{courses[m.course]}</strong>
+              <strong>
+                {m.unbound ? "Older unbound session" : courses[m.course]}
+              </strong>
               <small>
                 {s.closed
                   ? "This room closed. Finish to save your time."
@@ -230,7 +242,9 @@ export function StudyRoom({
             <div className="roomTools">
               <button
                 className="ghost encourage"
-                disabled={room.busy || s.closed || now - m.cheer < 6500}
+                disabled={
+                  room.busy || m.unbound || s.closed || now - m.cheer < 6500
+                }
                 title="Send encouragement to the table"
                 aria-label="Send encouragement"
                 onClick={() => room.refresh("cheer")}
@@ -240,7 +254,7 @@ export function StudyRoom({
                   fill={now - m.cheer < 6500 ? "currentColor" : "none"}
                 />
               </button>
-              {!s.closed && (
+              {!s.closed && !m.unbound && (
                 <button
                   className="ghost"
                   disabled={room.busy}
@@ -261,11 +275,25 @@ export function StudyRoom({
               )}
               <button
                 className="primary"
-                disabled={room.busy || !plannerReady}
+                disabled={room.busy || !plannerReady || m.unbound}
                 onClick={() => room.refresh("finish")}
               >
                 <Check size={18} />
                 Finish
+              </button>
+              <button
+                className="ghost"
+                disabled={room.busy}
+                onClick={() => {
+                  if (
+                    confirm(
+                      "Discard this unsaved study session? No minutes will be credited.",
+                    )
+                  )
+                    void room.refresh("discard");
+                }}
+              >
+                Discard session
               </button>
             </div>
           </>
@@ -282,16 +310,23 @@ export function StudyRoom({
                 onChange={(e) => pick(+e.target.value)}
                 value={course}
               >
-                {courses.map((c, i) => (
-                  <option key={c} value={i}>
-                    {c}
-                  </option>
-                ))}
+                {courses.map((c, i) =>
+                  archived.includes(i) ? null : (
+                    <option key={c} value={i}>
+                      {c}
+                    </option>
+                  ),
+                )}
               </select>
             </label>
             <button
               className="primary takeSeat"
-              disabled={!plannerReady || room.busy}
+              disabled={
+                !plannerReady ||
+                room.busy ||
+                course < 0 ||
+                archived.includes(course)
+              }
               onClick={() => room.refresh("join", course)}
             >
               <Play size={16} />

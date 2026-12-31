@@ -42,13 +42,20 @@ export function Assignments({
           releaseDay(i) < d &&
           i.status === "Not started")),
   );
-  const released = new Set(assignments);
+  const currentAssignments = assignments.filter(
+    (i) => !data.archivedCourses?.includes(i.c),
+  );
+  const released = new Set(currentAssignments);
   const reviewMinutes = new Map(
     exams.map((i) => [i, plan(i, today).portion(d)]),
   );
   const reviews = exams.filter((i) => (reviewMinutes.get(i) ?? 0) > 0),
     due = data.items.filter(
-      (i) => isWork(i.type) && i.date === d && !released.has(i),
+      (i) =>
+        isWork(i.type) &&
+        i.date === d &&
+        !released.has(i) &&
+        !data.archivedCourses?.includes(i.c),
     );
   const allWork = data.items.filter((i) => isWork(i.type));
   return always || allWork.length > 0 ? (
@@ -65,7 +72,7 @@ export function Assignments({
           key={d}
           courses={courses}
           allWork={allWork}
-          items={[...assignments, ...reviews, ...due]}
+          items={[...currentAssignments, ...reviews, ...due]}
           render={(i) => (
             <TaskRow
               key={i.id}

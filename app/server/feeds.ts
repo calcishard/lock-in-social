@@ -1,5 +1,5 @@
 import { todayISO } from "@/app/dates";
-import { keep, load, secret, write } from "@/app/server/store";
+import { keepTerm, load, secret, write } from "@/app/server/store";
 import { parseCalendarResult, reconcileCalendar } from "@/app/sync/imports";
 import { recordImport } from "@/app/sync/sync-history";
 
@@ -19,12 +19,15 @@ export function describe(subs: Subscriptions) {
 }
 
 export async function disconnect(id: string, source: Feed) {
+  const snapshot = await load(id);
+  const scope = snapshot.data.semesterId || "";
   const feeds = await active(id);
   delete feeds[source];
   const health = (await secret("health:" + id)) || {};
   delete health[source];
-  await keep("health:" + id, health);
-  await keep("feeds:" + id, feeds);
+  await keepTerm(id, "health", health, scope);
+  if (!(await keepTerm(id, "feeds", feeds, scope)))
+    throw Error("Semester changed.");
   return describe(feeds);
 }
 async function runRefresh(
@@ -32,6 +35,7 @@ async function runRefresh(
   source: Feed,
   url?: string,
   force = false,
+  scope = "",
 ) {
   const feeds = await active(id);
   const prev = feeds[source];
@@ -82,6 +86,7 @@ async function runRefresh(
   if (!raw.includes("BEGIN:VCALENDAR")) throw Error();
   const snapshot = await load(id);
   const { data } = snapshot;
+  if (data.semesterId !== scope) throw Error("Semester changed.");
   const today = todayISO(data.zone);
   const calendar = await parseCalendarResult(raw, source, -2, data);
   const input = calendar.items
@@ -121,7 +126,8 @@ async function runRefresh(
     checked: Date.now(),
     count: input.length,
   };
-  await keep("feeds:" + id, current);
+  if (!(await keepTerm(id, "feeds", current, scope)))
+    throw Error("Semester changed.");
   return {
     source,
     count: input.length,
@@ -138,19 +144,30 @@ export async function refresh(
   url?: string,
   force = false,
 ) {
+  const scope = (await load(id)).data.semesterId || "";
   try {
-    const result = await runRefresh(id, source, url, force);
+    const result = await runRefresh(id, source, url, force, scope);
     if (result)
-      await keep("health:" + id, {
-        ...(await secret("health:" + id)),
-        [source]: { at: Date.now(), ok: true, ...result },
-      });
+      await keepTerm(
+        id,
+        "health",
+        {
+          ...(await secret("health:" + id)),
+          [source]: { at: Date.now(), ok: true, ...result },
+        },
+        scope,
+      );
     return result;
   } catch (err) {
-    await keep("health:" + id, {
-      ...(await secret("health:" + id)),
-      [source]: { at: Date.now(), ok: false },
-    });
+    await keepTerm(
+      id,
+      "health",
+      {
+        ...(await secret("health:" + id)),
+        [source]: { at: Date.now(), ok: false },
+      },
+      scope,
+    );
     throw err;
   }
 }

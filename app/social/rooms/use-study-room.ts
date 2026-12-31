@@ -13,6 +13,7 @@ export function useStudyRoom(
   enabled: boolean,
   shown: boolean,
   afterSave: () => Promise<void>,
+  scope: { semesterId?: string; courseIds?: string[] },
 ) {
   const [state, set] = useState<RoomSnapshot | null>(null),
     [desired, select] = useState(""),
@@ -25,10 +26,19 @@ export function useStudyRoom(
     lastBeat = useRef(0),
     latest = useRef<RoomSnapshot | null>(null);
 
+  const scopeRef = useRef(scope);
+  scopeRef.current = scope;
   const [ready, loaded] = useState(false);
   const mine = state?.mine;
   async function refresh(
-    action: "" | "join" | "cheer" | "pause" | "resume" | "finish" = "",
+    action:
+      | ""
+      | "join"
+      | "cheer"
+      | "pause"
+      | "resume"
+      | "finish"
+      | "discard" = "",
     course?: number,
   ) {
     if (writing.current) return;
@@ -38,6 +48,7 @@ export function useStudyRoom(
     const beat =
       !action &&
       session &&
+      !old?.mine?.unbound &&
       Date.now() - lastBeat.current >= 11500 &&
       !document.hidden;
     const type = action || (beat ? "beat" : "");
@@ -61,6 +72,11 @@ export function useStudyRoom(
               body: JSON.stringify({
                 action: type,
                 course,
+                semesterId: scopeRef.current.semesterId,
+                courseId:
+                  course === undefined
+                    ? undefined
+                    : scopeRef.current.courseIds?.[course],
                 session,
                 room: old?.choices ? old.selected : old?.mine?.room,
               }),
@@ -93,11 +109,12 @@ export function useStudyRoom(
         const data = response as RoomSnapshot;
         at.current = Date.now();
         if (type) lastBeat.current = Date.now();
-        if (type === "join") recap(null);
+        if (type === "join" || type === "discard") recap(null);
         latest.current = data;
         set(data);
         loaded(true);
         if (minimal && data.mine) lastBeat.current = 0;
+        if (type === "discard") await afterSave();
       }
     } catch (e) {
       if (call === seq.current && !shown) loaded(true);

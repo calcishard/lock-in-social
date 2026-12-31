@@ -54,7 +54,7 @@ test("ChildsMath visits information before selecting the next course", async () 
           return { id };
         },
         async get(id: number) {
-          return { id, status: "complete", url: tabs.get(id) };
+          return { id, status: "complete", url: tabs.get(id), active: false };
         },
         async remove(id: number) {
           tabs.delete(id);
@@ -158,7 +158,7 @@ test("Avenue scans confirmed roster course IDs even when the dropdown exposes no
           return { id };
         },
         async get(id: number) {
-          return { id, status: "complete", url: tabs.get(id) };
+          return { id, status: "complete", url: tabs.get(id), active: false };
         },
         async remove(id: number) {
           tabs.delete(id);
@@ -287,7 +287,7 @@ test("Winter roster imports classic and modern materials even when all dated lis
           return { id };
         },
         async get(id: number) {
-          return { id, status: "complete", url: tabs.get(id) };
+          return { id, status: "complete", url: tabs.get(id), active: false };
         },
         async remove(id: number) {
           tabs.delete(id);
@@ -392,7 +392,7 @@ test("nine ChildsMath course listings can all be visited and interrupted scans r
           return { id };
         },
         async get(id: number) {
-          return { id, status: "complete", url: tabs.get(id) };
+          return { id, status: "complete", url: tabs.get(id), active: false };
         },
         async remove(id: number) {
           tabs.delete(id);

@@ -1,3 +1,6 @@
+import { deleteAccount, deletionState } from "@/app/server/account-deletion";
+import { getAuthUser } from "@/app/server/auth";
+import { pushCount, removeAllPush } from "@/app/server/push";
 import { photoStorage } from "@/app/server/photo-storage";
 import { boundedJson } from "@/app/server/request-json";
 import { active, describe } from "@/app/server/feeds";
@@ -16,29 +19,12 @@ import { batch } from "@/db/sql";
 export const dynamic = "force-dynamic";
 const bad = (message = "Please check your selection.") =>
   json({ message }, 400);
-const keys = [
-  "feeds",
-  "rooms",
-  "push",
-  "key",
-  "appearance",
-  "privacy",
-  "feedback",
-  "health",
-  "childsmath",
-  "companion",
-  "companion-devices",
-  "semester-backup",
-  "demo",
-  "rate-friends",
-  "rate-feeds",
-];
 async function status(me: Member) {
   const id = me.id;
   const [saved, reports, devices, links, health] = await Promise.all([
     secret("privacy:" + id),
     secret("feedback:" + id),
-    secret("push:" + id),
+    pushCount(id),
     active(id),
     secret("health:" + id),
   ]);
@@ -47,7 +33,7 @@ async function status(me: Member) {
     ranked: !!me.ranked,
     group: !!saved?.group,
     requests: saved?.requests !== false,
-    devices: devices?.length ?? 0,
+    devices,
     links: describe(links),
     health: health ?? {},
     reports: reports ?? [],
@@ -106,9 +92,9 @@ export async function GET(req: Request) {
 }
 
 export async function POST(req: Request) {
-  const me = await identity(req);
-  if (!me) return json(null, 401);
-  const id = me.id;
+  const auth = await getAuthUser();
+  if (!auth?.userId) return json(null, 401);
+  const id = auth.userId;
   if (!req.headers.get("content-type")?.startsWith("application/json"))
     return bad();
   const parsed = await boundedJson(req, 16384);
@@ -121,6 +107,18 @@ export async function POST(req: Request) {
     return json(null, 400);
   const body = parsed.value as Record<string, unknown> | null;
   if (!body) return bad();
+  const pending = await deletionState(id);
+  if (pending) {
+    if (body.action !== "resumeDeletion")
+      return json({ message: "Account deletion pending." }, 403);
+    const result = await deleteAccount(id, pending.handle);
+    return json({
+      deleted: result.phase === "complete",
+      pending: result.phase !== "complete",
+    });
+  }
+  const me = await identity(req);
+  if (!me || me.id !== id) return json(null, 401);
   const h = me.handle;
   switch (body.action) {
     case "privacy": {
@@ -149,7 +147,7 @@ export async function POST(req: Request) {
       break;
     }
     case "devices":
-      await keep("push:" + id, []);
+      await removeAllPush(id);
       break;
     case "feedback": {
       const items = (await secret("feedback:" + id)) || [];
@@ -185,41 +183,11 @@ export async function POST(req: Request) {
         req.headers.get("x-lock-account") !== h
       )
         return bad("Enter the exact confirmation.");
-      const bucket = photoStorage();
-      if (!bucket)
-        return json(
-          { message: "Photo storage unavailable. Retry later." },
-          503,
-        );
-      const prefix = "profile/" + encodeURIComponent(id) + "/";
-      for (;;) {
-        const page = await bucket.list({ prefix, limit: 100 });
-        if (!page.objects.length) break;
-        await bucket.delete(page.objects.map((o) => o.key));
-        if (!page.truncated) break;
-      }
-      // Preserve groups with other members and hand them to the oldest remaining member.
-      await batch([
-        query("DELETE FROM table_sessions WHERE handle=?", h),
-        query(
-          "UPDATE table_sessions SET room='closed',elapsed=elapsed+CASE WHEN started>0 THEN max(0,min(?,seen+75000)-started) ELSE 0 END,started=0 WHERE room=?",
-          Date.now(),
-          "f:" + h,
-        ),
-        query("DELETE FROM group_seats WHERE handle=?", h),
-        query(
-          "UPDATE study_groups SET host=(SELECT handle FROM group_seats s WHERE s.team=study_groups.id AND status='joined' ORDER BY changed,handle LIMIT 1) WHERE host=? AND EXISTS(SELECT 1 FROM group_seats s WHERE s.team=study_groups.id AND status='joined')",
-          h,
-        ),
-        query("DELETE FROM study_groups WHERE host=?", h),
-        query("DELETE FROM edges WHERE a=? OR b=?", h, h),
-        query("DELETE FROM semester WHERE owner=?", id),
-        ...keys.map((k) =>
-          query("DELETE FROM private_state WHERE id=?", k + ":" + id),
-        ),
-        query("DELETE FROM members WHERE id=?", id),
-      ]);
-      return json({ deleted: true });
+      const result = await deleteAccount(id, h);
+      return json({
+        deleted: result.phase === "complete",
+        pending: result.phase !== "complete",
+      });
     }
     default:
       return bad();

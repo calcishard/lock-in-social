@@ -19,6 +19,7 @@ const settings = [
   "sync",
   "budget",
   "excluded",
+  "archivedCourses",
   "trail",
   "conflicts",
   "customTimes",

@@ -11,7 +11,9 @@ export async function siteRequest(action, body, handle) {
         ? "/api/appearance"
         : "/api/companion" +
             (action === "get" && body?.device
-              ? "?device=" + encodeURIComponent(body.device)
+              ? "?device=" +
+                encodeURIComponent(body.device) +
+                (body.authorize ? "&authorize=1" : "")
               : ""),
       {
         method: read ? "GET" : "POST",
