@@ -1,0 +1,12 @@
+# The repository owner reviews changes to engineering safeguards.
+# CODEOWNERS is enforced only when the target branch requires code-owner review.
+/AGENTS.md @calcishard
+**/AGENTS.md @calcishard
+/.github/ @calcishard
+/package.json @calcishard
+/package-lock.json @calcishard
+/checks.mjs @calcishard
+/hosted/package.json @calcishard
+/hosted/package-lock.json @calcishard
+/hosted/scripts/ @calcishard
+/hosted/tests/ @calcishard

@@ -1,0 +1,81 @@
+name: Lock In CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: lock-in-ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  self-hosted:
+    name: Lock In self-hosted verification
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
+        with:
+          node-version: '24'
+          package-manager-cache: false
+      - name: Require the repository policy and project lockfile
+        run: |
+          test -s AGENTS.md
+          test -s package-lock.json
+          test -s hosted/package-lock.json
+      - name: Install locked dependencies
+        run: npm ci --no-audit --no-fund
+      - name: Type check
+        run: npm run check
+      - name: Build and test
+        # The existing test command builds the app before executing checks.mjs.
+        run: npm test
+
+  hosted:
+    name: Lock In hosted verification
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    defaults:
+      run:
+        working-directory: hosted
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
+        with:
+          node-version: '22'
+          package-manager-cache: false
+      - name: Install locked hosted dependencies
+        run: npm run install:ci
+      - name: Lint
+        run: npm run lint -- --max-warnings=0
+      - name: Format, type and regression checks
+        run: npm run check
+      - name: Build hosted application
+        run: npm run build
+
+  required:
+    name: Lock In required verification
+    if: ${{ always() }}
+    needs: [self-hosted, hosted]
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Require all verification jobs to succeed
+        env:
+          SELF_HOSTED: ${{ needs.self-hosted.result }}
+          HOSTED: ${{ needs.hosted.result }}
+        run: |
+          set -eu
+          test "$SELF_HOSTED" = success
+          test "$HOSTED" = success
