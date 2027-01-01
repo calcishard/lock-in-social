@@ -154,6 +154,31 @@ unrelated runtime tests, but must still be scoped and honestly reported.
   investigation and an agreed protective invariant before more patching. If
   a correction fails the same acceptance criteria again, stop repeating the
   approach; identify the uncovered failure path and propose a revised plan.
+- **Mandatory two-failed-review escalation.** If the same acceptance criterion
+  fails independent review on two distinct implementation candidates (including
+  earlier attempts recorded in the audit or handoff history), the implementer
+  MUST stop further corrective patches to that finding and its affected
+  subsystem. Preserve the candidate, red/green evidence, exact reviewed SHAs
+  and both rejection decisions. Mark the finding BLOCKED pending an agreed
+  revised plan; do not reset the count by renaming the finding, changing
+  branches, or starting a new session.
+  - The architect/independent reviewer MUST conduct a focused architectural
+    investigation of the repeated failure: the underlying cause, affected
+    contracts and dependencies, why both attempts and their protective tests
+    failed, and the invariant that a revised correction must preserve.
+  - The implementer and reviewer MUST agree on a documented revised
+    implementation strategy, bounded scope, deterministic regression tests and
+    measurable acceptance criteria. The reviewer remains read-only and MUST NOT
+    approve their own changes or relax existing criteria merely to end review.
+  - Further corrective work MUST NOT resume until the maintainer explicitly
+    authorizes that revised strategy. Record the decision in the existing
+    designated ledger or handoff and require fresh red/green, broader checks
+    and independent review of the next exact candidate.
+  - Count evidenced failures of the same criterion, not infrastructure-only
+    BLOCKED reviews, unrelated findings or subjective preferences. This rule is
+    a minimum escalation threshold, not permission to ignore earlier signs of
+    repeated regression. Independently scoped work may continue only under
+    the single-writer and isolation rules.
 - Prefer deterministic tests. Exercise actual failure boundaries and observable
   behavior. For concurrency, use controlled barriers/interleavings and verify
   invariants and final state rather than relying on timing, sleeps or chance.
