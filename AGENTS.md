@@ -145,6 +145,40 @@ new behavior plus affected existing behavior. An explicitly authorized,
 documentation-only change may use a documentation/diff check instead of
 unrelated runtime tests, but must still be scoped and honestly reported.
 
+### Challenge the first passing result
+
+For each behavioral change, the implementer MUST complete the following
+checks within the approved scope. Use the existing tests and handoff where
+they provide the evidence. Record why a check does not apply. A required
+check that cannot run remains BLOCKED.
+
+1. **Define both outcomes before editing.** State one bounded objective,
+   the behavior that must change and the legitimate behavior that must
+   survive. Trace the real entry points to the code that owns the decision.
+   For a defect, identify the first incorrect decision and explain why
+   existing checks missed it. Justify any new dependency or abstraction.
+2. **Try to disprove the fix after the first pass.** Trace alternate callers,
+   defaults and retries that could bypass the decision. Exercise the most
+   relevant failure path and its opposite through the real application
+   boundary with synthetic data. For example, retrying a submission must
+   avoid duplicates while a distinct valid submission must still succeed.
+   Check that unrelated valid updates still succeed.
+3. **Verify durable effects.** For persisted changes, compare the initial
+   state, the immediate result and a fresh read after reopening the store
+   or reconnecting. Check affected and protected records. Where delivery
+   can repeat, replay it and verify the expected state and side effects.
+4. **Prove the tests detect plausible mistakes.** Use a targeted negative
+   control. Where practical, change one decision in a disposable copy to
+   simulate a likely mistake, such as an overly restrictive fix. Confirm
+   the intended assertion fails and passes again on the clean candidate.
+   Keep safeguards intact and never commit the mutation. Record the failure
+   observed or why an existing safeguard prevents it. Avoid test quotas.
+5. **Recheck the exact candidate.** Run the applicable focused and full
+   suites, formatting, lint, type checks and a fresh build on the declared
+   runtime. Verify relevant build outputs and required CI for that revision.
+   Label other runtime results as diagnostic. Record failed attempts, fixes,
+   unrun checks and residual risks alongside the final results.
+
 ## 6. Protect against regressions
 
 - Every confirmed regression requires root-cause analysis: what changed,
@@ -186,6 +220,11 @@ A reviewer MUST examine the actual source diff and changed/new tests,
 independently trace relevant callers and side effects, and inspect or reproduce
 red/green evidence in an isolated environment. An implementation summary or
 green test counter alone is insufficient.
+
+For behavioral changes, the reviewer MUST independently check the decision
+path, the protected valid case and the negative control against the exact
+candidate. Check the fresh readback for persisted changes and identify any
+untested boundary that affects acceptance.
 
 Check correctness against the agreed requirements, root cause, scope, affected
 invariants, backward compatibility, security/privacy, data integrity, failure
@@ -279,6 +318,8 @@ review, and regression safeguards in this file continue to apply.
 - [ ] Relevant red/green and broader checks recorded, limitations disclosed.
 - [ ] Complete diff checked; no unauthorized product or policy changes.
 - [ ] Review status honest; no self-approval or unapproved integration.
+- [ ] For behavioral changes, record what could defeat the fix, which valid
+      behavior survived, the control result and applicable readback evidence.
 - [ ] Durable recovery and concrete next step recorded.
 - [ ] Completion reported against the original criteria, not a new scope.
 
