@@ -113,6 +113,42 @@ critical defect or direct blocker warrants escalation and a documented scope
 decision, not unilateral expansion. Do not restart a completed audit to search
 for speculative improvements.
 
+### Readability, comments and developer navigation
+
+These requirements apply to new and changed code, including tests. Keep the
+work within the approved paths. Record unrelated cleanup for later. This
+standard does not authorize a repository-wide rewrite or formatting pass.
+
+- **Make the flow easy to trace.** Give functions and variables descriptive
+  names that distinguish inputs, decisions and stored state. Keep functions
+  focused, control flow shallow and side effects easy to locate.
+  Group related code by responsibility and follow the existing directory
+  layout. Reuse a rule or test fixture when it has the same meaning. Avoid
+  abstractions that obscure the call path.
+- **Explain the decisions.** Authors MUST add or update a concise comment
+  beside a non-obvious rule, ordering constraint or workaround. Explain why
+  it matters and what would break if it changed. For example, an incomplete
+  scan can report useful assignments without proving a missing item was
+  removed. Remove stale comments and avoid repeating obvious code.
+- **Document boundaries.** Where the purpose of a module is unclear, add a
+  short file header explaining what it owns and where it hands off work.
+  For public or complex functions with contracts the name and types leave
+  unclear, document the relevant inputs, outputs, side effects, error or retry
+  behavior and assumptions. Keep these explanations accurate in the same diff.
+- **Keep the developer guide current.** When an entry point, data owner,
+  contract or test location changes, update the existing README or linked
+  developer guide. Map the feature to real paths and symbols from the trigger
+  through validation and storage to the visible result. Identify the owning
+  module, critical constraints, protecting tests and how to run them. If the
+  needed documentation is outside the allowed paths, flag the exact follow-up
+  in the handoff and obtain scope approval before editing it.
+- **Check the result.** Run the applicable formatting and lint checks. In the
+  existing handoff, identify the affected path and test or check. A reviewer
+  MUST be able to follow the change using the repository alone, without chat
+  history. Record a concrete broken link, misleading comment or missing
+  contract with its impact and closure criteria. Style preferences, line
+  counts and comment quotas are insufficient grounds for rejection.
+
 ## 5. Required remediation lifecycle
 
 For every defect or regression:
@@ -278,6 +314,8 @@ review, and regression safeguards in this file continue to apply.
 - [ ] Root cause or feature acceptance criteria addressed.
 - [ ] Relevant red/green and broader checks recorded, limitations disclosed.
 - [ ] Complete diff checked; no unauthorized product or policy changes.
+- [ ] Changed paths are traceable, non-obvious decisions explained and
+      affected documentation checked. Any out-of-scope gaps are recorded.
 - [ ] Review status honest; no self-approval or unapproved integration.
 - [ ] Durable recovery and concrete next step recorded.
 - [ ] Completion reported against the original criteria, not a new scope.
